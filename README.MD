@@ -107,3 +107,34 @@ npm run cpu
 | --- | --- |
 | 数据支持 | [🔗bestdori](https://bestdori.com/) |
 | 车牌数据 | [🔗bandoristation](https://bandoristation.com) |
+
+
+## Windows / Linux x86-64 部署（跨平台 fork）
+
+本 fork 使用原 C++ 计算库（Windows `libcalc.dll` / Linux `libcalc.so`）及 Node-API 桥接层，保留 SIMD 计算，移除旧 ffi-napi/ref-napi 依赖。需要 x86-64 CPU，且支持 AVX2、BMI1、FMA、POPCNT；ARM64 不支持。Node.js 22 LTS、Python 3（node-gyp）、CMake、C++ 编译器必需。Windows 安装 Visual Studio 2022 C++ Build Tools；Linux 安装 GCC/G++、make、CMake、Python 3 及 fontconfig。
+
+```bash
+git clone --recurse-submodules https://github.com/prettycation/tsugu-bangdream-bot-backend.git
+cd tsugu-bangdream-bot-backend
+npm ci
+npm run build
+npm run test:native
+```
+
+复制 `.env.example` 到 `.env`，填写 MongoDB URI（组队计算需要 MongoDB），设置端口和功能开关，然后运行 `npm run start2`。Windows 使用 PowerShell 的 `Copy-Item .env.example .env`；Linux 使用 `cp .env.example .env`。无需手动复制 DLL/SO，构建脚本自动将本机产物及 .cjs 文件复制到 dist。调试仍可使用 `npm start`（先运行 `npm run build:native`）。不应把 Windows 的 DLL 与 Linux 的 SO 混用。原算法的候选队伍数量上限为 65536，超过时明确报错。
+
+### Docker（Linux x86-64，包括 Windows Docker Desktop 的 Linux 容器）
+
+```bash
+git submodule update --init --recursive
+docker compose up -d --build
+docker compose logs -f backend
+```
+
+默认 API 地址为 http://127.0.0.1:3000，MongoDB 不发布端口；缓存、结榜图和数据库分别使用持久卷。若使用外部 MongoDB，可单独构建 `docker build -t tsugu-backend .` 并在平台配置 `MONGODB_URI`、端口 3000 和持久卷。不要直接公开未鉴权的计算或数据库接口；跨主机访问请配置受保护的反向代理或私有网络，并设置 EVENT_SETTLEMENT_TOKEN。Docker 默认不启动 Python 预测线 2 定时更新，仅提供仓库中的已有预测文件；需要实时预测时，请另外使用 Python 环境运行 MYCX_1000 中的预测脚本，确保工作目录及输出文件与后端一致。
+
+### CI / 上游同步
+
+GitHub Actions 在 Windows / Linux x64 自动构建并测试动态库和 Node-API 桥接，上传对应平台的 native artifact，另外在 Linux 构建并测试 Docker 镜像。成功后发布 `ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest` 和提交 SHA 标签。Linux 产物依赖构建环境的 glibc/libstdc++，较旧发行版请在本机编译。测试用合成数据与暴力枚举对照，不替代真实游戏数据与 MongoDB 的端到端测试。
+
+Sync upstream 工作流每天尝试从 Kudryavka03 的 main 合并；只有 Windows、Linux 和 Docker 检查均成功且 main 未被其他提交更新时才推送，不强制覆盖历史，不向上游发 PR。冲突或失败时查看 Actions 日志手动处理。若 GitHub fork 默认禁用了 Actions，先在 Actions 页面启用工作流；GHCR 包可按需要手动调整可见性。

@@ -8,6 +8,8 @@ export const piscina = isMainThread?{
         minThreads: 1,
         maxThreads: 1,
         concurrentTasksPerWorker: 8,
+        resourceLimits: { stackSizeMb: 16 },
+        env: process.env,
         idleTimeout:0,
         execArgv:[]
         

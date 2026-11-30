@@ -1,0 +1,80 @@
+name: Cross-platform build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        description: Test the merge candidate bundle from the calling sync workflow
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - if: inputs.candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/candidate
+      - if: inputs.candidate
+        shell: bash
+        run: |
+          git fetch "$RUNNER_TEMP/candidate/merge.bundle" refs/heads/sync-candidate
+          git checkout --detach FETCH_HEAD
+          git submodule sync --recursive
+          git submodule update --init --recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake libfontconfig1-dev
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:native
+      - run: node scripts/test-native.cjs dist/teamBuilder/lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: team-builder-${{ runner.os }}-x64
+          path: |
+            src/teamBuilder/lib/libcalc.*
+            src/teamBuilder/lib/calc_bridge.node
+          if-no-files-found: error
+  docker:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - if: inputs.candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/candidate
+      - if: inputs.candidate
+        run: |
+          git fetch "$RUNNER_TEMP/candidate/merge.bundle" refs/heads/sync-candidate
+          git checkout --detach FETCH_HEAD
+          git submodule sync --recursive
+          git submodule update --init --recursive
+      - run: docker build --platform linux/amd64 -t tsugu-backend:ci .
+      - run: docker run --rm --entrypoint node tsugu-backend:ci scripts/test-native.cjs dist/teamBuilder/lib

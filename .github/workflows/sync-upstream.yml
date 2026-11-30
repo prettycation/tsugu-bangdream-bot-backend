@@ -1,0 +1,89 @@
+name: Sync upstream
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository == 'prettycation/tsugu-bangdream-bot-backend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    outputs:
+      changed: ${{ steps.merge.outputs.changed }}
+      base: ${{ steps.merge.outputs.base }}
+      commit: ${{ steps.merge.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        run: |
+          set -euo pipefail
+          base="$(git rev-parse HEAD)"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git fetch https://github.com/Kudryavka03/tsugu-bangdream-bot-backend.git main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c sync-candidate
+          if ! git merge --no-ff --no-edit FETCH_HEAD; then
+            git merge --abort
+            echo "::error::Upstream merge conflict; main was not changed."
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git bundle create "$RUNNER_TEMP/merge.bundle" refs/heads/sync-candidate
+      - if: steps.merge.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/merge.bundle
+          retention-days: 1
+  verify:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      candidate: true
+  update:
+    needs: [prepare, verify]
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Push tested merge only
+        env:
+          EXPECTED_BASE: ${{ needs.prepare.outputs.base }}
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git fetch "$RUNNER_TEMP/candidate/merge.bundle" refs/heads/sync-candidate
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_COMMIT"
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$EXPECTED_BASE"
+          git push origin "$EXPECTED_COMMIT:refs/heads/main"
+  publish:
+    needs: [prepare, update]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      commit: ${{ needs.prepare.outputs.commit }}

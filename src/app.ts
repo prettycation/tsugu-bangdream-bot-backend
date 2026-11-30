@@ -1,3 +1,4 @@
+import 'dotenv/config';
 process.on('unhandledRejection', (reason, promise) => {
     console.error('[UNHANDLED REJECTION]', reason);
 });

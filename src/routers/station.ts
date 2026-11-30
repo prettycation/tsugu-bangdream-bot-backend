@@ -14,7 +14,7 @@ const router = express.Router();
 let userDB: UserDB
 if (process.env.LOCAL_DB == 'true') {
     userDB = new UserDB(process.env.MONGODB_URI, process.env.MONGODB_DATABASE_NAME);
-    logger('station', `已连接至数据库: ${process.env.MONGODB_URI}`);
+    logger('station', `已配置 MongoDB`);
 }
 router.use(bodyParser.json());
 

@@ -48,3 +48,10 @@ tests/event-team-power.test.js
 tests/search-player-rank.test.js
 tests/song-chart-query.test.js
 tests/event-settlement.test.js
+
+# Native build products
+/src/teamBuilder/build/
+/src/teamBuilder/build-calc/
+/src/teamBuilder/lib/
+*.so
+*.node

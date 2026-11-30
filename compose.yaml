@@ -1,0 +1,30 @@
+services:
+  backend:
+    build: .
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      BACKEND_PORT: "3000"
+      LOCAL_DB: "true"
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DATABASE_NAME: tsugu-bangdream-bot
+      ARTICLE: "true"
+      USE_BANDORISTATION: "true"
+      EVENT_SETTLEMENT_TOKEN: ${EVENT_SETTLEMENT_TOKEN:-}
+    depends_on:
+      - mongo
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - cache:/app/cache
+      - settlements:/app/data/event-settlements
+  mongo:
+    image: mongo:7
+    platform: linux/amd64
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+volumes:
+  cache:
+  settlements:
+  mongo-data:

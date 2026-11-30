@@ -3,8 +3,7 @@ import { Server } from "@/types/Server";
 import { Event } from "@/types/Event";
 import { Song } from "@/types/Song";
 import { AreaItemType } from "@/types/AreaItem";
-import { Library } from "ffi-napi"
-import path from "path"
+import { lib } from "./native"
 import { IntArray }  from "./types"
 import { PlayerDB } from "@/database/playerDB";
 import { parentPort, threadId,isMainThread  } from'worker_threads';
@@ -20,12 +19,7 @@ if (!isMainThread && parentPort) {
       });
     };
   }
-console.log(path.join(__dirname, 'lib', 'libcalc.dll'))
-const lib = Library(path.join(__dirname, 'lib', 'libcalc.dll'), {
-    'calc': ['int', ['int', 'int', IntArray, IntArray, IntArray]],
-    'calc1': ['int', ['int', 'int', IntArray, IntArray, IntArray]],
-    'calc2': ['int', ['int', 'int', IntArray, IntArray, IntArray]]
-})
+
 
 export function checkCard(player: playerDetail, eventType: string, length: number) : string {
     if (length == 0) {

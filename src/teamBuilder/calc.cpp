@@ -2,8 +2,14 @@
 #include <array>
 #include <chrono>
 #include <algorithm>
+#if defined(__GNUC__)
 #pragma GCC optimize("Ofast,unroll-loops")
 #pragma GCC target("avx2,bmi,popcnt,fma")
+#elif defined(_MSC_VER)
+#include <intrin.h>
+static inline int __builtin_ctz(unsigned x) { unsigned long i; _BitScanForward(&i, x); return static_cast<int>(i); }
+static inline int __builtin_popcount(unsigned x) { return __popcnt(x); }
+#endif
 #include <immintrin.h>
 #include <iostream>
 #define N 65536
@@ -23,6 +29,7 @@ void reorder(int *tar, const int *ord, int *tmp, int n) {
 extern "C" EXPORT int calc2(int n, int ans, int *a, int *b, int *output);
 
 extern "C" EXPORT int calc1(int n, int ans, int *a, int *b, int *output) {
+    const int initialAns = ans;
     alignas(64) int S[N] = {0}, S_[N] = {0};
     alignas(64) int f[3][N] = {{0}};
     int order[3][N] = {{0}};
@@ -88,7 +95,7 @@ extern "C" EXPORT int calc1(int n, int ans, int *a, int *b, int *output) {
                 for (; kpos + 8 <= n; kpos += 8) {
                     if(++tot > she) {
                         // cout << "killed\n";
-                        for (int i = 0; i < 3; i++) {
+                        for (int i = 0; ans > initialAns && i < 3; i++) {
                             output[i] = order[2][output[i]];
                         }
                         return calc2(n, ans, a, b, output);
@@ -167,7 +174,7 @@ extern "C" EXPORT int calc1(int n, int ans, int *a, int *b, int *output) {
         }
     outer:;
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; ans > initialAns && i < 3; i++) {
         output[i] = order[2][output[i]];
     }
     // assert((S[I] & S[J]) == 0 && (S[J] & S[K]) == 0 && (S[K] & S[I]) == 0 &&

@@ -24,7 +24,6 @@ import { changeTimePeriodFormat, changeTimefomant, formatSeconds, getDateByServe
 import mainAPI, { TopRateSpeed } from '@/types/_Main';
 import { estimateChallengePoints } from '@/types/challengePointEstimate';
 import { summarizeTopRateSpeedHour, summarizeTopRateSpeedWindow, TopRateTimeWindow } from '@/types/topRateSpeedWindow';
-import array from 'ref-array-di';
 import { min } from 'moment';
 import { getTop10AvgScore } from './cutoffDetail';
 import { checkCutoffEventIfNeedFallbackToUpperServer, Cutoff } from '@/types/Cutoff';

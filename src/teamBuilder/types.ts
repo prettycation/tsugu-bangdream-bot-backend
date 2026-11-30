@@ -5,10 +5,7 @@ import { AreaItem, AreaItemType } from "@/types/AreaItem"
 import mainAPI from "@/types/_Main"
 import { Stat, addStat, subStat, mulStat, statSum, emptyStat } from "@/types/Card"
 import { writeFile } from 'fs'
-import ArrayTypeFuc from "ref-array-di";
-import * as ref from "ref-napi";
-
-export const IntArray = ArrayTypeFuc(ref)(ref.types.int)
+export const IntArray = Int32Array
 
 export const limit = 60
 export const medleyLimit = 31
@@ -239,7 +236,7 @@ export class buildResult {
     }
 }
 export class dataEntries {
-  data: [number, number, any, any]
+  data: [number, number, Int32Array, Int32Array]
   constructor(maxScore: number, teamList: Array<teamInfo>) {
     const n = teamList.length
     const S = [], f = []

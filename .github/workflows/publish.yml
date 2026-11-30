@@ -1,0 +1,44 @@
+name: Publish Docker image
+on:
+  workflow_run:
+    workflows: [Cross-platform build]
+    branches: [main]
+    types: [completed]
+  workflow_call:
+    inputs:
+      commit:
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: tsugu-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'prettycation/tsugu-bangdream-bot-backend' && (inputs.commit != '' || (github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.event.workflow_run.head_sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Build and test image
+        run: |
+          docker build --platform linux/amd64 -t tsugu-backend:release .
+          docker run --rm --entrypoint node tsugu-backend:release scripts/test-native.cjs dist/teamBuilder/lib
+      - name: Publish verified image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha="$(git rev-parse HEAD)"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag tsugu-backend:release "$image:$sha"
+          docker push "$image:$sha"
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$sha" ]; then
+            docker tag tsugu-backend:release "$image:latest"
+            docker push "$image:latest"
+          fi
