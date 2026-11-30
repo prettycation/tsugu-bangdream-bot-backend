@@ -1,12 +1,17 @@
 const assert = require('node:assert/strict');
-const { Worker, isMainThread } = require('node:worker_threads');
+const { Worker, isMainThread, workerData } = require('node:worker_threads');
 const path = require('node:path');
 if (isMainThread) {
-    const worker = new Worker(__filename, { resourceLimits: { stackSizeMb: 16 } });
+    const dir = path.resolve(process.argv[2] || path.join(__dirname, '../src/teamBuilder/lib'));
+    const worker = new Worker(__filename, {
+        workerData: { dir },
+        resourceLimits: { stackSizeMb: 16 }
+    });
     worker.on('error', err => { console.error(err); process.exitCode = 1; });
     worker.on('exit', code => { if (code !== 0) process.exitCode = 1; });
 } else {
-    const dir = path.resolve(process.argv[2] || path.join(__dirname, '../src/teamBuilder/lib'));
+    const { dir } = workerData;
+    console.log(`Testing native library: ${dir}`);
     const lib = require(path.join(dir, 'calc_bridge.node')).load(path.join(dir, process.platform === 'win32' ? 'libcalc.dll' : 'libcalc.so'));
     let seed = 12345;
     const rand = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);
