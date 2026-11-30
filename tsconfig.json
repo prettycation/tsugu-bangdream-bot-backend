@@ -12,7 +12,9 @@
     "allowJs": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": [
+        "src/*"
+      ]
     }
   },
   "include": [
@@ -22,6 +24,11 @@
   ],
   "exclude": [
     "node_modules",
-    "**/*.cjs"
+    "**/*.cjs",
+    "dist",
+    "src/teamBuilder/build",
+    "src/teamBuilder/build-calc",
+    "src/teamBuilder/out",
+    "src/teamBuilder/lib"
   ]
 }
