@@ -32,7 +32,7 @@ static napi_value fail(napi_env env, const char* message) {
 }
 #define CHECK(expr) if ((expr) != napi_ok) return fail(env, #expr)
 
-static bool cpuSupported() {
+static bool cpuSupportsAvx2() {
 #if defined(_MSC_VER) && defined(_M_X64)
     int info[4];
     __cpuid(info, 0);
@@ -47,6 +47,22 @@ static bool cpuSupported() {
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("bmi") &&
            __builtin_cpu_supports("fma") && __builtin_cpu_supports("popcnt");
+#else
+    return false;
+#endif
+}
+
+static bool cpuSupportsLegacy() {
+#if defined(_MSC_VER) && defined(_M_X64)
+    int info[4];
+    __cpuid(info, 1);
+    const unsigned features = static_cast<unsigned>(info[2]);
+    const unsigned required = (1u << 9) | (1u << 19) | (1u << 23);
+    return (features & required) == required;
+#elif defined(__x86_64__) && defined(__GNUC__)
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("ssse3") && __builtin_cpu_supports("sse4.1") &&
+           __builtin_cpu_supports("popcnt");
 #else
     return false;
 #endif
@@ -85,23 +101,38 @@ static napi_value invoke(napi_env env, napi_callback_info info) {
 }
 static void cleanup(void* ptr) { delete static_cast<Library*>(ptr); }
 static napi_value load(napi_env env, napi_callback_info info) {
-    if (!cpuSupported()) return fail(env, "TeamBuilder requires x86-64 with AVX2, BMI1, FMA and POPCNT");
-    size_t argc = 1, len;
-    napi_value arg;
-    CHECK(napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr));
-    if (argc != 1) return fail(env, "Expected library path");
+    size_t argc = 2, len;
+    napi_value args[2];
+    CHECK(napi_get_cb_info(env, info, &argc, args, nullptr, nullptr));
+    if (argc < 1) return fail(env, "Expected library directory and optional backend (auto, avx2, sse41)");
+    std::string mode = "auto";
+    if (argc == 2) {
+        char value[16];
+        CHECK(napi_get_value_string_utf8(env, args[1], value, sizeof(value), &len));
+        mode.assign(value, len);
+    }
+    if (mode != "auto" && mode != "avx2" && mode != "sse41")
+        return fail(env, "Unknown TeamBuilder backend");
+    const bool avx2 = mode == "avx2" || (mode == "auto" && cpuSupportsAvx2());
+    if (avx2 && !cpuSupportsAvx2()) return fail(env, "AVX2 backend requires AVX2, BMI1, FMA and POPCNT");
+    if (!avx2 && !cpuSupportsLegacy()) return fail(env, "Legacy backend requires SSSE3, SSE4.1 and POPCNT");
+    napi_value arg = args[0];
     std::unique_ptr<Library> lib(new Library());
 #ifdef _WIN32
     CHECK(napi_get_value_string_utf16(env, arg, nullptr, 0, &len));
     std::vector<char16_t> path(len+1);
     CHECK(napi_get_value_string_utf16(env, arg, path.data(), path.size(), &len));
-    lib->handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(path.data()));
+    std::u16string filename(path.data(), len);
+    filename += avx2 ? u"/libcalc.dll" : u"/libcalc_legacy.dll";
+    lib->handle = LoadLibraryW(reinterpret_cast<const wchar_t*>(filename.c_str()));
     if (!lib->handle) return fail(env, ("LoadLibraryW failed: " + std::to_string(GetLastError())).c_str());
 #else
     CHECK(napi_get_value_string_utf8(env, arg, nullptr, 0, &len));
     std::vector<char> path(len+1);
     CHECK(napi_get_value_string_utf8(env, arg, path.data(), path.size(), &len));
-    lib->handle = dlopen(path.data(), RTLD_NOW | RTLD_LOCAL);
+    std::string filename(path.data(), len);
+    filename += avx2 ? "/libcalc.so" : "/libcalc_legacy.so";
+    lib->handle = dlopen(filename.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!lib->handle) return fail(env, dlerror());
 #endif
     const char* names[] = {"calc", "calc1", "calc2"};
@@ -115,6 +146,9 @@ static napi_value load(napi_env env, napi_callback_info info) {
     }
     napi_value result;
     CHECK(napi_create_object(env, &result));
+    napi_value variant;
+    CHECK(napi_create_string_utf8(env, avx2 ? "avx2" : "sse41", NAPI_AUTO_LENGTH, &variant));
+    CHECK(napi_set_named_property(env, result, "variant", variant));
     CHECK(napi_add_env_cleanup_hook(env, cleanup, lib.get()));
     Library* owner = lib.release();
     for (int i = 0; i < 3; ++i) {

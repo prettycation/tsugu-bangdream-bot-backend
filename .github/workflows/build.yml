@@ -45,16 +45,21 @@ jobs:
         with:
           python-version: "3.12"
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake libfontconfig1-dev
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake libfontconfig1-dev qemu-user
       - run: npm ci
       - run: npm run build
       - run: npm run test:native
       - run: node scripts/test-native.cjs dist/teamBuilder/lib
+      - if: runner.os == 'Linux'
+        name: Test on emulated Ivy Bridge CPU
+        run: |
+          g++ -O2 -march=x86-64 scripts/test-legacy.cpp -ldl -o /tmp/tsugu-test-legacy
+          qemu-x86_64 -cpu IvyBridge /tmp/tsugu-test-legacy "$PWD/dist/teamBuilder/lib/libcalc_legacy.so"
       - uses: actions/upload-artifact@v4
         with:
           name: team-builder-${{ runner.os }}-x64
           path: |
-            src/teamBuilder/lib/libcalc.*
+            src/teamBuilder/lib/libcalc*.*
             src/teamBuilder/lib/calc_bridge.node
           if-no-files-found: error
   docker:

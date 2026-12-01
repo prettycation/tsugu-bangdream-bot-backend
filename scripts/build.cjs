@@ -34,6 +34,7 @@ walk(dist, file => {
 });
 const lib = path.join(dist, 'teamBuilder/lib');
 fs.mkdirSync(lib, { recursive: true });
-for (const name of ['calc_bridge.node', process.platform === 'win32' ? 'libcalc.dll' : 'libcalc.so']) {
+const ext = process.platform === 'win32' ? 'dll' : 'so';
+for (const name of ['calc_bridge.node', `libcalc.${ext}`, `libcalc_legacy.${ext}`]) {
     fs.copyFileSync(path.join(src, 'teamBuilder/lib', name), path.join(lib, name));
 }

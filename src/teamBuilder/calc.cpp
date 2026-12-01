@@ -4,7 +4,9 @@
 #include <algorithm>
 #if defined(__GNUC__)
 #pragma GCC optimize("Ofast,unroll-loops")
+#if !defined(TSUGU_LEGACY)
 #pragma GCC target("avx2,bmi,popcnt,fma")
+#endif
 #elif defined(_MSC_VER)
 #include <intrin.h>
 static inline int __builtin_ctz(unsigned x) { unsigned long i; _BitScanForward(&i, x); return static_cast<int>(i); }
@@ -12,6 +14,9 @@ static inline int __builtin_popcount(unsigned x) { return __popcnt(x); }
 #endif
 #include <immintrin.h>
 #include <iostream>
+#ifdef TSUGU_LEGACY
+#include "simd_legacy.h"
+#endif
 #define N 65536
 const int K = 10;
 using namespace std;

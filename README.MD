@@ -111,7 +111,7 @@ npm run cpu
 
 ## Windows / Linux x86-64 部署（跨平台 fork）
 
-本 fork 使用原 C++ 计算库（Windows `libcalc.dll` / Linux `libcalc.so`）及 Node-API 桥接层，保留 SIMD 计算，移除旧 ffi-napi/ref-napi 依赖。需要 x86-64 CPU，且支持 AVX2、BMI1、FMA、POPCNT；ARM64 不支持。Node.js 22 LTS、Python 3（node-gyp）、CMake、C++ 编译器必需。Windows 安装 Visual Studio 2022 C++ Build Tools；Linux 安装 GCC/G++、make、CMake、Python 3 及 fontconfig。
+本 fork 使用原 C++ 计算库（Windows `libcalc.dll` / Linux `libcalc.so`）及 Node-API 桥接层，保留 SIMD 计算，移除旧 ffi-napi/ref-napi 依赖。需要 x86-64 CPU，至少支持 SSSE3、SSE4.1 和 POPCNT（例如 Intel Xeon E5-2620 v2）。现代 CPU 自动使用 AVX2/BMI1/FMA/POPCNT 优化库，旧 CPU 自动加载 `libcalc_legacy.dll` / `libcalc_legacy.so`；可设置 `TEAM_BUILDER_BACKEND=sse41` 强制兼容模式进行调试。ARM64 暂不支持。Node.js 22 LTS、Python 3（node-gyp）、CMake、C++ 编译器必需。Windows 安装 Visual Studio 2022 C++ Build Tools；Linux 安装 GCC/G++、make、CMake、Python 3 及 fontconfig。
 
 ```bash
 git clone --recurse-submodules https://github.com/prettycation/tsugu-bangdream-bot-backend.git
@@ -135,6 +135,6 @@ docker compose logs -f backend
 
 ### CI / 上游同步
 
-GitHub Actions 在 Windows / Linux x64 自动构建并测试动态库和 Node-API 桥接，上传对应平台的 native artifact，另外在 Linux 构建并测试 Docker 镜像。成功后发布 `ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest` 和提交 SHA 标签。Linux 产物依赖构建环境的 glibc/libstdc++，较旧发行版请在本机编译。测试用合成数据与暴力枚举对照，不替代真实游戏数据与 MongoDB 的端到端测试。
+GitHub Actions 在 Windows / Linux x64 自动构建并测试动态库和 Node-API 桥接，上传对应平台的 native artifact，另外在 Linux 构建并测试 Docker 镜像。成功后发布 `ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest` 和提交 SHA 标签。Linux 产物依赖构建环境的 glibc/libstdc++，较旧发行版请在本机编译。测试用合成数据与暴力枚举对照，覆盖自动选择和强制 SSE4.1 模式；Linux CI 使用 QEMU Ivy Bridge CPU 验证旧 CPU 原生库。测试不替代真实游戏数据与 MongoDB 的端到端测试。
 
 Sync upstream 工作流每天尝试从 Kudryavka03 的 main 合并；只有 Windows、Linux 和 Docker 检查均成功且 main 未被其他提交更新时才推送，不强制覆盖历史，不向上游发 PR。冲突或失败时查看 Actions 日志手动处理。若 GitHub fork 默认禁用了 Actions，先在 Actions 页面启用工作流；GHCR 包可按需要手动调整可见性。

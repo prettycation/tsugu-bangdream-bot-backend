@@ -3,16 +3,26 @@ const { Worker, isMainThread, workerData } = require('node:worker_threads');
 const path = require('node:path');
 if (isMainThread) {
     const dir = path.resolve(process.argv[2] || path.join(__dirname, '../src/teamBuilder/lib'));
-    const worker = new Worker(__filename, {
-        workerData: { dir },
-        resourceLimits: { stackSizeMb: 16 }
-    });
-    worker.on('error', err => { console.error(err); process.exitCode = 1; });
-    worker.on('exit', code => { if (code !== 0) process.exitCode = 1; });
+    async function test() {
+        for (const mode of ['auto', 'sse41']) {
+            await new Promise((resolve, reject) => {
+                const worker = new Worker(__filename, {
+                    workerData: { dir, mode },
+                    resourceLimits: { stackSizeMb: 16 }
+                });
+                worker.on('error', reject);
+                worker.on('exit', code => code === 0 ? resolve() : reject(new Error(`Test worker exited: ${code}`)));
+            });
+        }
+    }
+    test().catch(err => { console.error(err); process.exitCode = 1; });
 } else {
-    const { dir } = workerData;
-    console.log(`Testing native library: ${dir}`);
-    const lib = require(path.join(dir, 'calc_bridge.node')).load(path.join(dir, process.platform === 'win32' ? 'libcalc.dll' : 'libcalc.so'));
+    const { dir, mode } = workerData;
+    const bridge = require(path.join(dir, 'calc_bridge.node'));
+    const lib = bridge.load(dir, mode);
+    assert.ok(['avx2', 'sse41'].includes(lib.variant));
+    if (mode === 'sse41') assert.equal(lib.variant, 'sse41');
+    console.log(`Testing native library: ${dir} (${mode} -> ${lib.variant})`);
     let seed = 12345;
     const rand = n => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n);
     for (let t = 0; t < 100; t++) {
@@ -45,5 +55,9 @@ if (isMainThread) {
     assert.throws(() => lib.calc(1,0,new Int32Array(),new Int32Array(3),plan));
     assert.throws(() => lib.calc(1,0,new Int32Array([1]),new Int32Array(3),plan));
     assert.equal(lib.calc2(3,1000,new Int32Array([31,992,31744]),new Int32Array(9),plan),1000);
-    console.log('100 cases x calc/calc1 plus calc2 threshold, zero and invalid input: PASS');
+    const scores = new Int32Array([100,1,1,1,200,1,1,1,300]);
+    assert.equal(lib.calc2(3,0,new Int32Array([31,992,31744]),scores,plan),600);
+    assert.deepEqual([...plan],[0,1,2]);
+    assert.throws(() => bridge.load(dir, 'invalid'));
+    console.log('100 cases x calc/calc1 plus calc2 positive and threshold, zero and invalid input: PASS');
 }

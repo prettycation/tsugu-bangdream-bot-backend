@@ -4,17 +4,28 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
     message(FATAL_ERROR "TeamBuilder requires x86-64")
 endif()
 add_library(calc SHARED calc.cpp)
-set_target_properties(calc PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON PREFIX "lib"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/lib"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/lib"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/lib"
-    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/lib")
-if(MSVC)
-    target_compile_options(calc PRIVATE /O2 /arch:AVX2)
-    set_property(TARGET calc PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-else()
-    target_compile_options(calc PRIVATE -O3 -mavx2 -mbmi -mpopcnt -mfma)
-    if(MINGW)
-        target_link_options(calc PRIVATE -static-libgcc -static-libstdc++)
+add_library(calc_legacy SHARED calc.cpp)
+target_compile_definitions(calc_legacy PRIVATE TSUGU_LEGACY)
+foreach(target calc calc_legacy)
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON PREFIX "lib"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+        LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/lib")
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /O2)
+        set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    else()
+        target_compile_options(${target} PRIVATE -O3 -fno-strict-aliasing)
+        if(MINGW)
+            target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
+        endif()
     endif()
+endforeach()
+if(MSVC)
+    target_compile_options(calc PRIVATE /arch:AVX2)
+    # x64 MSVC defaults to SSE2; SSE4.1 intrinsics are explicit in the legacy implementation.
+else()
+    target_compile_options(calc PRIVATE -march=x86-64 -mavx2 -mbmi -mpopcnt -mfma)
+    target_compile_options(calc_legacy PRIVATE -march=x86-64 -mssse3 -msse4.1 -mpopcnt -mno-avx -mno-avx2 -mno-fma -mno-bmi)
 endif()
