@@ -29,6 +29,8 @@ jobs:
         run: |
           docker build --platform linux/amd64 -t tsugu-backend:release .
           docker run --rm --entrypoint node tsugu-backend:release scripts/test-native.cjs dist/teamBuilder/lib
+          docker run --rm --entrypoint node tsugu-backend:release scripts/test-render-workers.cjs
+          bash scripts/smoke-docker.sh tsugu-backend:release
       - name: Publish verified image
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

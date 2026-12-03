@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './runtimeEnv';
 process.on('unhandledRejection', (reason, promise) => {
     console.error('[UNHANDLED REJECTION]', reason);
 });
@@ -65,6 +65,11 @@ dotenv.config();
 const app = express();
 
 app.use(express.json());
+
+// Liveness only; external APIs and MongoDB have independent availability.
+app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+});
 
 app.use('/gachaSimulate', gachaSimulateRouter);
 app.use('/getCardIllustration', cardIllustrationRouter);

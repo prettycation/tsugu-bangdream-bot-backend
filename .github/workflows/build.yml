@@ -50,6 +50,7 @@ jobs:
       - run: npm run build
       - run: npm run test:native
       - run: node scripts/test-native.cjs dist/teamBuilder/lib
+      - run: node scripts/test-render-workers.cjs
       - if: runner.os == 'Linux'
         name: Test on emulated Ivy Bridge CPU
         run: |
@@ -83,3 +84,5 @@ jobs:
           git submodule update --init --recursive
       - run: docker build --platform linux/amd64 -t tsugu-backend:ci .
       - run: docker run --rm --entrypoint node tsugu-backend:ci scripts/test-native.cjs dist/teamBuilder/lib
+      - run: docker run --rm --entrypoint node tsugu-backend:ci scripts/test-render-workers.cjs
+      - run: bash scripts/smoke-docker.sh tsugu-backend:ci

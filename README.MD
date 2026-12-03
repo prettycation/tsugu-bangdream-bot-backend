@@ -138,3 +138,7 @@ docker compose logs -f backend
 GitHub Actions 在 Windows / Linux x64 自动构建并测试动态库和 Node-API 桥接，上传对应平台的 native artifact，另外在 Linux 构建并测试 Docker 镜像。成功后发布 `ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest` 和提交 SHA 标签。Linux 产物依赖构建环境的 glibc/libstdc++，较旧发行版请在本机编译。测试用合成数据与暴力枚举对照，覆盖自动选择和强制 SSE4.1 模式；Linux CI 使用 QEMU Ivy Bridge CPU 验证旧 CPU 原生库。测试不替代真实游戏数据与 MongoDB 的端到端测试。
 
 Sync upstream 工作流每天尝试从 Kudryavka03 的 main 合并；只有 Windows、Linux 和 Docker 检查均成功且 main 未被其他提交更新时才推送，不强制覆盖历史，不向上游发 PR。冲突或失败时查看 Actions 日志手动处理。若 GitHub fork 默认禁用了 Actions，先在 Actions 页面启用工作流；GHCR 包可按需要手动调整可见性。
+
+### 渲染线程与健康检查
+
+`skia-canvas` 3.0.8 在多个 Node Worker 加载时不能安全使用 `SKIA_CANVAS_THREADS`。应用在首次加载原生依赖之前清空该变量（包括旧 `.env` 或容器环境的配置），使用 Rayon 默认线程池。请勿在部署配置中设置该变量。Docker 镜像提供 `/healthz` HTTP 存活探针，返回 `{"status":"ok"}`；它不表示 MongoDB 或外部游戏 API 已就绪。CI 与镜像发布流程均验证主线程和多个 Worker 的 PNG 渲染，并使用临时 MongoDB 容器启动完整后端，检查健康状态及用户和车站接口；不依赖生产数据库凭据，也不替代真实游戏数据测试。
