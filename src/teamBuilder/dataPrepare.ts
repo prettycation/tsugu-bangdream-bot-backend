@@ -3,7 +3,6 @@ import { Server } from "@/types/Server";
 import { Event } from "@/types/Event";
 import { Song } from "@/types/Song";
 import { AreaItemType } from "@/types/AreaItem";
-import { lib } from "./native"
 import { IntArray }  from "./types"
 import { PlayerDB } from "@/database/playerDB";
 import { parentPort, threadId,isMainThread  } from'worker_threads';
@@ -20,6 +19,9 @@ if (!isMainThread && parentPort) {
     };
   }
 
+function getCalcLib(): typeof import('./native').lib {
+    return require('./native').lib;
+}
 
 export function checkCard(player: playerDetail, eventType: string, length: number) : string {
     if (length == 0) {
@@ -36,9 +38,11 @@ export function checkCard(player: playerDetail, eventType: string, length: numbe
     }
     return ''
 }
-const playerDB = new PlayerDB(process.env.MONGODB_URI ?? 'mongodb://localhost:27017/', 'tsugu-bangdream-bot')
-const resultDB = new compositionResultDB(process.env.MONGODB_URI ?? 'mongodb://localhost:27017/', 'tsugu-bangdream-bot')
+let playerDB: PlayerDB | null = null;
+let resultDB: compositionResultDB | null = null;
 export async function workerDataInit(playerId:number, server: Server,currentEvent:number,save:boolean,desc?: string) {
+    playerDB ??= new PlayerDB(process.env.MONGODB_URI ?? 'mongodb://localhost:27017/', 'tsugu-bangdream-bot');
+    resultDB ??= new compositionResultDB(process.env.MONGODB_URI ?? 'mongodb://localhost:27017/', 'tsugu-bangdream-bot');
     let player = await playerDB.updCurrentEvent(playerId, server, currentEvent) // 
     //console.log(playerId,server,currentEvent,player)
     //console.log('dataPrepare')
@@ -176,7 +180,7 @@ export async function dataPrepare(player: playerDetail, server: Server) {
             generateTeamList(eventBandId, eventAttribute, magazine)
             let { data } = new dataEntries(res.totalScore, teamList)
             const plan = new IntArray([-1, -1, -1])
-            const tmpScore = lib.calc(...data, plan)
+            const tmpScore = getCalcLib().calc(...data, plan)
             if (tmpScore > res.totalScore) {
                 res.upd(teamList, Array.from(plan) as Array<number>, eventBandId, eventAttribute, magazine)
             }
@@ -187,7 +191,7 @@ export async function dataPrepare(player: playerDetail, server: Server) {
                     generateTeamList(bandId, attribute, magazine)
                     let data = new dataEntries(res.totalScore, teamList)
                     const plan = new IntArray([-1, -1, -1])
-                    const tmpScore = lib.calc(...data.data, plan)
+                    const tmpScore = getCalcLib().calc(...data.data, plan)
                     if (tmpScore > res.totalScore) {
                         res.upd(teamList, Array.from(plan) as Array<number>, bandId, attribute, magazine)
                     }

@@ -3,7 +3,9 @@ import { assetsRootPath } from '@/config';
 import { GUIDE_THEME } from '@/image/theme';
 FontLibrary.use("old", [`${assetsRootPath}/Fonts/old.ttf`])
 FontLibrary.use("FangZhengHeiTi", [`${assetsRootPath}/Fonts/FangZhengHeiTi_GBK.ttf`])
+FontLibrary.use("Montserrat", [`${assetsRootPath}/Fonts/Montserrat-ExtraBoldItalic.ttf`])
 import * as path from 'path';
+import { drawCrispImage } from './resample';
 import { getFontCanvasCtxFromPool } from './utils';
 import { logger } from '@/logger';
 import { LRUCache, LRUCacheAny, LRUCacheNumber } from '@/LRUCache';
@@ -76,13 +78,16 @@ export async function drawTextInWorker({
     return canvas;
 } 
 */
-const drawTextMeasureTextCache= new LRUCacheNumber(750);
+const drawTextMeasureTextCache = new LRUCacheNumber(5000);
+function measureTextUncached(text: string, textSize: number, font: "FangZhengHeiTi" | "old" | "default" = "old"): number {
+    const ctx = getFontCanvasCtxFromPool(setFontStyleArgs(textSize, font));
+    return ctx.measureText(text).width;
+}
 export function drawTextMeasureText(text:string,textSize:number,font?: "FangZhengHeiTi" | "old" | "default") {
-    var MeasureTextFlags = `${text}-${textSize}-${font}`
+    const resolvedFont = font ?? "old";
+    var MeasureTextFlags = `${text}-${textSize}-${resolvedFont}`
     if(drawTextMeasureTextCache.has(MeasureTextFlags))return drawTextMeasureTextCache.get(MeasureTextFlags)
-    const drawTextCanvasCtx = drawTextCanvas.getContext('2d')
-    setFontStyle(drawTextCanvasCtx, textSize, font);
-    var width = drawTextCanvasCtx.measureText(text).width
+    const width = measureTextUncached(text, textSize, resolvedFont)
     drawTextMeasureTextCache.set(MeasureTextFlags,width)
     return width
 }
@@ -98,31 +103,23 @@ export  function drawText({
 
     if (forceSingleLine){
         var width = maxWidth = drawTextMeasureText(text,textSize,font)
-        //console.log(width)
-        var canvas = new Canvas(width, lineHeight);
+        var canvas = new Canvas(Math.max(1, width), lineHeight);
     }
     else{
-        var wrappedTextData =  wrapText({ text, maxWidth, lineHeight, textSize });
+        var wrappedTextData = wrapText({ text, maxWidth, lineHeight, textSize, font });
         if (wrappedTextData.numberOfLines == 0) {
-            //var canvas: Canvas = new Canvas(1, lineHeight);
             var canvas = new Canvas(1, lineHeight)
-
         }
         else if (wrappedTextData.numberOfLines == 1) {
-
             var width = maxWidth = drawTextMeasureText(wrappedTextData.wrappedText[0],textSize,font)
-            canvas = new Canvas(width, lineHeight);
-
+            canvas = new Canvas(Math.max(1, width), lineHeight);
         }
         else {
-            //var canvas: Canvas = new Canvas(maxWidth, lineHeight * wrappedTextData.numberOfLines);
-            var canvas = new Canvas(maxWidth, lineHeight * wrappedTextData.numberOfLines)
-
+            var canvas = new Canvas(Math.max(1, maxWidth), lineHeight * wrappedTextData.numberOfLines)
         }
     }
     
     var ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
     let y = lineHeight / 2 + textSize / 3
     ctx.textBaseline = 'alphabetic'
 
@@ -142,9 +139,55 @@ export  function drawText({
     return canvas;
 }
 
+/**
+ * Draws single-line or wrapped text directly onto an existing CanvasRenderingContext2D
+ * without allocating an intermediate Skia Canvas. Uses exact same baseline & wrapping as `drawText`.
+ */
+export function drawTextToCtx(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    yTop: number,
+    {
+        text,
+        textSize = 40,
+        maxWidth,
+        lineHeight = textSize * 4 / 3,
+        color = GUIDE_THEME.text,
+        font = "old",
+        forceSingleLine = false,
+        align = "left" as CanvasTextAlign,
+    }: warpTextOptions & { align?: CanvasTextAlign },
+): { width: number; height: number } {
+    ctx.save();
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = align;
+    setFontStyle(ctx, textSize, font);
+    ctx.fillStyle = color;
+    let baselineY = yTop + lineHeight / 2 + textSize / 3;
+    if (forceSingleLine) {
+        ctx.fillText(text, x, baselineY);
+        const w = drawTextMeasureText(text, textSize, font);
+        ctx.restore();
+        return { width: w, height: lineHeight };
+    }
+    const wrapped = wrapText({ text, maxWidth, lineHeight, textSize, font });
+    for (let i = 0; i < wrapped.wrappedText.length; i++) {
+        ctx.fillText(wrapped.wrappedText[i], x, baselineY);
+        baselineY += lineHeight;
+    }
+    ctx.restore();
+    const width =
+        wrapped.numberOfLines === 0
+            ? 1
+            : wrapped.numberOfLines === 1
+            ? drawTextMeasureText(wrapped.wrappedText[0], textSize, font)
+            : maxWidth;
+    return { width, height: Math.max(1, wrapped.numberOfLines) * lineHeight };
+}
 
 
-const wrapTextCache  = new LRUCacheAny(750);
+
+const wrapTextCache = new LRUCacheAny(3000);
 export function wrapText({
     text,
     textSize,
@@ -157,8 +200,6 @@ export function wrapText({
     if (wrapTextCache.has(wrapFlags)) {
         return wrapTextCache.get(wrapFlags);
     }
-
-    setFontStyle(normalCtx, textSize, font);
 
     const temp = text.split('\n');
 
@@ -176,10 +217,10 @@ export function wrapText({
         let right = temptext.length;
         let fitLength = 0;
 
-        // 看草头黄修路灯想到的
+        // 二分查找时不写入全局测量缓存，防止半截子串冲刷热点缓存
         while (left <= right) {
             const mid = Math.floor((left + right) / 2);
-            const width = drawTextMeasureText(temptext.slice(0, mid), textSize, font);
+            const width = measureTextUncached(temptext.slice(0, mid), textSize, font);
 
             if (width <= maxWidth) {
                 fitLength = mid;
@@ -231,7 +272,7 @@ interface TextWithImagesOptions {
     color?: string;
     font?: "default" | "old"
 }
-const measureCache  = new LRUCacheNumber(750);
+const measureCache = new LRUCacheNumber(5000);
 function cachedMeasureText(ctx, text,textSize, font) {                             // 缓存Measure+
     const key = `${textSize}:${font}:${text}`;
     if (measureCache.has(key)) return measureCache.get(key);
@@ -279,7 +320,7 @@ export function drawTextWithImages({
     var wrappedText = wrappedTextData.wrappedText
     var canvas: Canvas
     if (wrappedTextData.numberOfLines == 0) {
-        var canvas: Canvas = new Canvas(1, lineHeight);
+        var canvas: Canvas = new Canvas(1, Math.max(1, Math.round(lineHeight)));
     }
     //单行文字，宽度为第一行的宽度
     else if (wrappedTextData.numberOfLines == 1) {
@@ -300,11 +341,11 @@ export function drawTextWithImages({
             }
             Width += spacing
         }
-        canvas = new Canvas(Width - spacing, lineHeight);
+        canvas = new Canvas(Math.max(1, Math.ceil(Width - spacing)), Math.max(1, Math.round(lineHeight)));
     }
     //多行文字
     else {
-        canvas = new Canvas(maxWidth, lineHeight * wrappedTextData.numberOfLines);
+        canvas = new Canvas(Math.max(1, Math.ceil(maxWidth)), Math.max(1, Math.round(lineHeight * wrappedTextData.numberOfLines)));
 
     }
     const ctx = canvas.getContext('2d');
@@ -324,7 +365,11 @@ export function drawTextWithImages({
                 //等比例缩放图片，至高度与textSize相同
                 let tempImage = wrappedText[i][n] as Canvas | Image
                 let tempWidth = textSize * tempImage.width / tempImage.height//等比例缩放到高度与字体大小相同后，图片宽度
-                ctx.drawImage(tempImage, tempX, y - (textSize / 3) - (textSize / 2), tempWidth, textSize)
+                const drawW = Math.max(1, Math.round(tempWidth));
+                const drawH = Math.max(1, Math.round(textSize));
+                const drawX = Math.round(tempX);
+                const drawY = Math.round(y - (textSize / 3) - (textSize / 2));
+                drawCrispImage(ctx, tempImage, drawX, drawY, drawW, drawH);
                 tempX += tempWidth
             }
             if (tempX != 0) {
@@ -387,20 +432,26 @@ function warpTextWithImages({
                 } else {
                     
                     let splitIndex = 0;
-                    
-                    for (let j = temptext.length - 1; j >= 0; j--) {
-                        const substr = temptext.slice(0, j);
-                        //var flags = substr + textSize + font
-                        const substrWidth = cachedMeasureText(ctx, substr,textSize, font);
+                    let left = 0;
+                    let right = temptext.length - 1;
+                    while (left <= right) {
+                        const mid = (left + right) >> 1;
+                        const substrWidth = ctx.measureText(temptext.slice(0, mid)).width;
                         if (substrWidth <= remainingWidth) {
-                            splitIndex = j;
-                            break;
+                            splitIndex = mid;
+                            left = mid + 1;
+                        } else {
+                            right = mid - 1;
                         }
                     }
                     
-                    //const splitIndex = findSplitIndex(ctx, temptext, remainingWidth);
+                    if (splitIndex <= 0 && tempX === 0) {
+                        splitIndex = 1;
+                    }
                     const substring = temptext.slice(0, splitIndex);
-                    temp[lineNumber].push(substring);
+                    if (substring.length > 0) {
+                        temp[lineNumber].push(substring);
+                    }
                     newLine();
                     temptext = temptext.slice(splitIndex);
                 }

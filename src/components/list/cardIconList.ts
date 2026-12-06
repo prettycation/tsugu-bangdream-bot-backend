@@ -1,8 +1,9 @@
 import { drawList } from '@/components/list'
-import { drawCardIcon } from '@/components/card'
+import { drawCardIconCached } from '@/components/card'
 import { Card } from '@/types/Card'
 import { Server } from '@/types/Server'
 import { drawRoundedRectWithText } from '@/image/drawRect'
+import { Canvas } from 'skia-canvas'
 
 interface CardIconInListOptions {
     key?: string;
@@ -13,6 +14,7 @@ interface CardIconInListOptions {
     trainingStatus?: boolean;
     lineHeight?: number;
     leftPadding?: number;
+    maxWidth?: number;
     leaderCardId?: number;
     server?: Server;
 }
@@ -26,6 +28,7 @@ export async function drawCardListInList({
     trainingStatus,
     lineHeight = 200,
     leftPadding = 20,
+    maxWidth,
     leaderCardId,
     server,
 }: CardIconInListOptions) {
@@ -53,21 +56,29 @@ export async function drawCardListInList({
         const [leader] = cardList.splice(leaderIndex, 1)
         cardList.splice(centerIndex, 0, leader)
     }
-    var textSize = lineHeight / 200 * 180
-    var spacing = lineHeight / 200 * 13
+    let textSize: number;
+    let spacing = Math.max(1, Math.round(lineHeight / 200 * 13));
     if (cardIdVisible) {
-        textSize / 180 * 30
-        lineHeight / 200 * 230
+        const rawHeight = lineHeight / 200 * 180;
+        const unit = Math.max(1, Math.round(rawHeight / 7));
+        textSize = unit * 7; // lineHeight=200 -> 156x182 (4/row); lineHeight=180 -> 138x161 (5/row=738<=760); lineHeight=156 -> 120x140!
+    } else {
+        textSize = Math.max(1, Math.round(lineHeight / 200 * 180));
     }
+    lineHeight = Math.round(lineHeight);
     const list = await Promise.all(cardList.flatMap(card => {
         const trainingStates = trainingStatus == null ? card.getTrainingStatusList() : [trainingStatus]
         return trainingStates.map(async state => {
-            const icon = await drawCardIcon({ card, trainingStatus: state, cardIdVisible, skillTypeVisible, cardTypeVisible, server })
             if (card.cardId === leaderCardId) {
+                const baseIcon = await drawCardIconCached({ card, trainingStatus: state, cardIdVisible, skillTypeVisible, cardTypeVisible, server })
+                const icon = new Canvas(baseIcon.width, baseIcon.height)
+                const ctx = icon.getContext('2d')
+                ctx.drawImage(baseIcon, 0, 0)
                 const badge = drawRoundedRectWithText({ text: '队长', textSize: 20 })
-                icon.getContext('2d').drawImage(badge, (icon.width - badge.width) / 2, 5)
+                ctx.drawImage(badge, (icon.width - badge.width) / 2, 5)
+                return icon
             }
-            return icon
+            return drawCardIconCached({ card, trainingStatus: state, cardIdVisible, skillTypeVisible, cardTypeVisible, server })
         })
     }))
     return drawList({
@@ -77,5 +88,6 @@ export async function drawCardListInList({
         lineHeight: lineHeight,
         spacing: spacing,
         leftPadding,
+        maxWidth,
     })
 }

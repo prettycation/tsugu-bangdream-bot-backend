@@ -55,3 +55,7 @@ tests/event-settlement.test.js
 /src/teamBuilder/lib/
 *.so
 *.node
+
+FrontEnd/koishi-plugin-tsugu-bangdream-bot/tests/plateListener.test.js
+assets/error/README.md
+src/components/STYLE.md

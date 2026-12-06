@@ -9,9 +9,10 @@ import { globalDefaultServer, Bestdoriurl } from '@/config';
 import { readJSONFromBuffer, stringToNumberArray } from '@/types/utils'
 import { logger } from '@/logger';
 import { Card } from './Card';
-import { GetProbablyTimeDifference, getServerUtcOffset, normalizeTimestamp } from '@/components/list/time';
+import { GetProbablyTimeDifference, canEstimateEventStart, getServerUtcOffset, normalizeTimestamp } from '@/components/list/time';
 import { LRUCache } from '@/LRUCache'
 import { assetErrorImageBuffer } from '@/image/utils';
+import { loadImageScoped } from '@/image/renderScope';
 import { arraysEqual } from '@/api/utils';
 
 //var eventDataCache = {}
@@ -309,8 +310,8 @@ export class Event {
             var bannerCache = checkCache(`${Bestdoriurl}/assets/${Server[server]}/event/${this.assetBundleName}/images_rip/banner.png`)
             var LogoCache = checkCache(`${Bestdoriurl}/assets/${Server[serverJp]}/homebanner_rip/${this.bannerAssetBundleName}.png`)
             if (bannerCache || (!bannerCache && !LogoCache)){   // 如果BannerCache与LogoCache都不存在或者存在bannerCache
-                var BannerImageBuffer = await downloadFileCache(`${Bestdoriurl}/assets/${Server[server]}/event/${this.assetBundleName}/images_rip/banner.png`, false)
-                return await loadImage(BannerImageBuffer)
+                const primaryUrl = `${Bestdoriurl}/assets/${Server[server]}/event/${this.assetBundleName}/images_rip/banner.png`
+                return await loadImageScoped(primaryUrl, () => downloadFileCache(primaryUrl, false))
             }
             if (!bannerCache && LogoCache){
                 downloadFileCacheWithoutError(`${Bestdoriurl}/assets/${Server[server]}/event/${this.assetBundleName}/images_rip/banner.png`, false)
@@ -320,8 +321,8 @@ export class Event {
         } catch (e) {
             logger(`Event`, `"${e}"`);
             var server = Server.jp
-            var BannerImageBuffer = await downloadFileCache(`${Bestdoriurl}/assets/${Server[server]}/homebanner_rip/${this.bannerAssetBundleName}.png`)
-            return await loadImage(BannerImageBuffer)
+            const fallbackUrl = `${Bestdoriurl}/assets/${Server[server]}/homebanner_rip/${this.bannerAssetBundleName}.png`
+            return await loadImageScoped(fallbackUrl, () => downloadFileCache(fallbackUrl))
             
         }
     }
@@ -431,9 +432,13 @@ export class Event {
             });
             for (const url of urls) {
                 try {
-                    const buffer = await downloadFileCache(url, false);
-                    if (!buffer?.length || (assetErrorImageBuffer && buffer.equals(assetErrorImageBuffer))) continue;
-                    return await loadImage(buffer);
+                    return await loadImageScoped(url, async () => {
+                        const buffer = await downloadFileCache(url, false);
+                        if (!buffer?.length || (assetErrorImageBuffer && buffer.equals(assetErrorImageBuffer))) {
+                            throw new Error('empty or error stamp asset');
+                        }
+                        return buffer;
+                    });
                 } catch {
                     // A failed download or decode retries the same reward ID's
                     // other localized asset, without dropping unrelated stamps.
@@ -695,8 +700,8 @@ function getEventTimeWindowByServer(event: Event, server: Server, presentEvent: 
         return { startAt, endAt };
     }
 
-    // 仅对国服未来活动使用预测时间窗口
-    if (server != Server.cn || !presentEvent || event.eventId <= presentEvent.eventId) {
+    // 对国服/国际服/台服未来活动使用预测时间窗口
+    if (!canEstimateEventStart(server) || !presentEvent || event.eventId <= presentEvent.eventId) {
         return null;
     }
 
@@ -706,7 +711,7 @@ function getEventTimeWindowByServer(event: Event, server: Server, presentEvent: 
         return null;
     }
 
-    const forecastStartAt = GetProbablyTimeDifference(event.eventId, presentEvent);
+    const forecastStartAt = GetProbablyTimeDifference(event.eventId, presentEvent, server);
     if (!Number.isFinite(forecastStartAt)) {
         return null;
     }
@@ -866,26 +871,21 @@ function getLastestEventId(server: Server){
 }
 //根据服务器，将活动列表排序
 export function sortEventList(tempEventList: Event[], displayedServerList: Server[] = globalDefaultServer) {
-    let presentEventCN = getPresentEvent(Server.cn)
+    const primaryServer = displayedServerList[0];
+    const primaryPresentEvent = canEstimateEventStart(primaryServer) ? getPresentEvent(primaryServer) : null;
     tempEventList.sort((a, b) => {
         for (var i = 0; i < displayedServerList.length; i++) {
             var server = displayedServerList[i]
             if (a.startAt[server] == null || b.startAt[server] == null) {
-                if (displayedServerList[0] == Server.cn){
+                if (i === 0 && primaryPresentEvent != null) {
                     // 再尝试通过预估时间排序
-                    let prvEvent = null
-                    let nxtEvent = null
-                    if (a.startAt[server] == null){
-                        prvEvent = GetProbablyTimeDifference(a.eventId,presentEventCN)
-                    }else{
-                        prvEvent = a.startAt[server]
-                    }
-                    if (b.startAt[server] == null){
-                        nxtEvent = GetProbablyTimeDifference(b.eventId,presentEventCN)
-                    }else{
-                        nxtEvent = b.startAt[server]
-                    }
-                    if (prvEvent != null || nxtEvent != null){
+                    let prvEvent = a.startAt[server] == null
+                        ? GetProbablyTimeDifference(a.eventId, primaryPresentEvent, server)
+                        : a.startAt[server];
+                    let nxtEvent = b.startAt[server] == null
+                        ? GetProbablyTimeDifference(b.eventId, primaryPresentEvent, server)
+                        : b.startAt[server];
+                    if (Number.isFinite(prvEvent) && Number.isFinite(nxtEvent) && prvEvent != nxtEvent) {
                         return prvEvent - nxtEvent
                     }
                 }
@@ -895,6 +895,7 @@ export function sortEventList(tempEventList: Event[], displayedServerList: Serve
                 return a.startAt[server] - b.startAt[server]
             }
         }
+        return 0
     })
 }
 

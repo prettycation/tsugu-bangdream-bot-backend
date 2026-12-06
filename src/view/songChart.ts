@@ -3,12 +3,31 @@ import { Band } from '@/types/Band'
 import * as BestdoriPreview from '@/components/BestdoriPreview.cjs'
 import { getServerByPriority } from '@/types/Server'
 import { Server } from '@/types/Server'
-import { Bestdoriurl, assetsRootPath, globalDefaultServer, serverNameFullList } from '@/config';
+import { Bestdoriurl, assetsRootPath, globalDefaultServer, projectRoot, serverNameFullList } from '@/config';
+import * as fs from 'fs';
 import * as path from 'path';
 import Piscina from 'piscina'
 import { callAPIAndCacheResponse } from '@/api/getApi'
-const workerPath = path.resolve(__dirname, "../components/BestdoriPreview.cjs");
-const BestdoriPreviewPool = new Piscina({ filename: workerPath,minThreads:1,maxThreads:1,execArgv:[],env:{PROJECT_ROOT: __dirname,ASROOT:assetsRootPath} });
+
+let BestdoriPreviewPool: Piscina | null = null;
+function getBestdoriPreviewPool(): Piscina {
+    if (!BestdoriPreviewPool) {
+        const localWorker = path.resolve(__dirname, "../components/BestdoriPreview.cjs");
+        const fallbackWorker = path.join(projectRoot, "src/components/BestdoriPreview.cjs");
+        const workerPath = fs.existsSync(localWorker) ? localWorker : fallbackWorker;
+        BestdoriPreviewPool = new Piscina({
+            filename: workerPath,
+            minThreads: 0,
+            maxThreads: 1,
+            idleTimeout: 60000,
+            execArgv: [],
+            env: { ...process.env, PROJECT_ROOT: __dirname, ASROOT: assetsRootPath },
+        });
+    }
+    return BestdoriPreviewPool;
+}
+
+export const MIRROR_CHART_NOTICE = '当前谱面为镜像谱面';
 
 export async function drawSongChart(songId: number, difficultyId: number, displayedServerList: Server[] = globalDefaultServer, compress: boolean,mirror?:boolean): Promise<Array<Buffer | string>> {
     const song = new Song(songId)
@@ -42,18 +61,21 @@ export async function drawSongChart(songId: number, difficultyId: number, displa
     }, songChart as any)
     */
    var chartData = cloneChartData(songChart as any);
-   if (mirror) mirrorCharts(chartData)
-   const {buffer } = await BestdoriPreviewPool.run({
+   const isMirrored = Boolean(mirror);
+   if (isMirrored) mirrorCharts(chartData)
+   const {buffer } = await getBestdoriPreviewPool().run({
     meta:{id: song.songId,
     title: song.musicTitle[server],
     artist: bandName,
     author: song.detail.lyricist[server],
     level: song.difficulty[difficultyId].playLevel,
     diff: difficultyName[difficultyId],
-    cover: await coverBuffer
+    cover: await coverBuffer,
+    mirror: isMirrored
     },chartData},{name:'DrawPreview'})
     //console.log(buffer.buffer, buffer.byteOffset, buffer.length)
-    return [Buffer.from(buffer.buffer)]
+    const chartBuffer = Buffer.from(buffer.buffer);
+    return isMirrored ? [MIRROR_CHART_NOTICE, chartBuffer] : [chartBuffer]
 /*
     let buffer:Buffer
     if( compress!=undefined && compress){

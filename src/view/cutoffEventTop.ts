@@ -29,6 +29,7 @@ import { getTop10AvgScore } from './cutoffDetail';
 import { checkCutoffEventIfNeedFallbackToUpperServer, Cutoff } from '@/types/Cutoff';
 import { drawT10CutoffSummary } from '@/view/t10CutoffSummary';
 import { getTopTierCutoffs } from '@/types/TrackerTop';
+import { runWithRenderScope } from '@/image/renderScope';
 
 type TopRateLimit = {
     min?: number,
@@ -152,75 +153,78 @@ function drawScatterStatistics(scores: number[], day?: number): Canvas {
 }
 
 export async function drawCutoffEventTop(eventId: number, mainServer: Server, compress: boolean): Promise<Array<Buffer | string>> {
-    mainServer = checkCutoffEventIfNeedFallbackToUpperServer(eventId,mainServer)
-    var cutoffEventTop = new CutoffEventTop(eventId, mainServer);
-    var event = new Event(eventId);
-    const drawEventDatablockPromise = drawEventDatablock(event, [mainServer]).catch(err => {
-        logger('drawEventDatablock error:', err);
-        return null;
-    });
-    await cutoffEventTop.initFull(0);
-    if (!cutoffEventTop.isExist) {
-        return [`错误: ${serverNameFullList[mainServer]} 活动不存在或数据不足`];
-    }
-    var all = [];
-    all.push(await drawTitle('档线', `${serverNameFullList[mainServer]} 10档线`));
-    var list: Array<Image | Canvas> = [];
-
-    const t10Cutoffs = getTopTierCutoffs(cutoffEventTop.points);
-    if (t10Cutoffs.length == 0) {
-        return [`错误: ${serverNameFullList[mainServer]} ${eventId} 前十数据不足`];
-    }
-    const t10Cutoff = new Cutoff(eventId, mainServer, 10, {
-        startAt: cutoffEventTop.startAt,
-        endAt: cutoffEventTop.endAt,
-        eventType: event.eventType,
-        dataSourceName: cutoffEventTop.dataSourceName,
-    });
-    await t10Cutoff.initFull({
-        cutoffs: t10Cutoffs,
-        dataSourceName: cutoffEventTop.dataSourceName,
-    });
-    list.push(...await drawT10CutoffSummary(t10Cutoff));
-    list.push(line);
-
-
-    // all.push(await drawEventDatablock(event, [mainServer]));
-    var drawPlayerRankingInListPromise = []
-    const drawCutoffEventTopChartPromise = drawCutoffEventTopChart(cutoffEventTop, false, mainServer).catch(err => {
-        logger('drawCutoffEventTopChart error:', err);
-        return null;
-    });
-    //前十名片
-    var userInRankings = cutoffEventTop.getLatestRanking();
-    for (let i = 0; i < userInRankings.length; i++) {
-        var color = i % 2 == 0 ? 'white' : '#f1f1f1';
-        var user = cutoffEventTop.getUserByUid(userInRankings[i].uid);
-        //var playerRankingImage = await drawPlayerRankingInList(user, color, mainServer);
-        drawPlayerRankingInListPromise.push(drawPlayerRankingInList(user, color, mainServer,undefined,undefined,cutoffEventTop))
-
-    }
-    var drawPlayerRankingInListResult = await Promise.all(drawPlayerRankingInListPromise)
-    for(var r of drawPlayerRankingInListResult){
-        if (r != undefined) {
-          list.push(r);
+    return runWithRenderScope(async () => {
+        mainServer = checkCutoffEventIfNeedFallbackToUpperServer(eventId, mainServer)
+        const cutoffEventTop = new CutoffEventTop(eventId, mainServer);
+        const event = new Event(eventId);
+        const drawEventDatablockPromise = drawEventDatablock(event, [mainServer]).catch(err => {
+            logger('drawEventDatablock error:', err);
+            return null;
+        });
+        await cutoffEventTop.initFull(0);
+        if (!cutoffEventTop.isExist) {
+            return [`错误: ${serverNameFullList[mainServer]} 活动不存在或数据不足`];
         }
-    }
 
-    list.push(new Canvas(800, 50))
-    
-    //折线图
-    list.push(await drawCutoffEventTopChartPromise)
+        const t10Cutoffs = getTopTierCutoffs(cutoffEventTop.points);
+        if (t10Cutoffs.length == 0) {
+            return [`错误: ${serverNameFullList[mainServer]} ${eventId} 前十数据不足`];
+        }
+        const t10Cutoff = new Cutoff(eventId, mainServer, 10, {
+            startAt: cutoffEventTop.startAt,
+            endAt: cutoffEventTop.endAt,
+            eventType: event.eventType,
+            dataSourceName: cutoffEventTop.dataSourceName,
+        });
 
-    var listImage = await drawDatablock({ list });
-    all.push(await drawEventDatablockPromise)
-    all.push(listImage);
-    all.push(await drawTips({
-        text: `当期顶配：${Math.round(await getTop10AvgScore(event,mainServer,null,cutoffEventTop))}`
-    }))
-    var buffer = await outputFinalBuffer({ imageList: all, useEasyBG: true, compress: compress, })
+        const summaryPromise = t10Cutoff
+            .initFull({
+                cutoffs: t10Cutoffs,
+                dataSourceName: cutoffEventTop.dataSourceName,
+            })
+            .then(() => drawT10CutoffSummary(t10Cutoff));
+        const titlePromise = drawTitle('档线', `${serverNameFullList[mainServer]} 10档线`);
+        const avgScorePromise = getTop10AvgScore(event, mainServer, null, cutoffEventTop);
+        const drawCutoffEventTopChartPromise = drawCutoffEventTopChart(cutoffEventTop, false, mainServer).catch(err => {
+            logger('drawCutoffEventTopChart error:', err);
+            return null;
+        });
 
-    return [buffer];
+        //前十名片
+        const userInRankings = cutoffEventTop.getLatestRanking();
+        const drawPlayerRankingInListPromise = userInRankings.map((item, i) => {
+            const color = i % 2 == 0 ? 'white' : '#f1f1f1';
+            const user = cutoffEventTop.getUserByUid(item.uid);
+            return drawPlayerRankingInList(user, color, mainServer, undefined, undefined, cutoffEventTop);
+        });
+
+        const [titleImage, summaryItems, drawPlayerRankingInListResult, chartImage, eventBlockImage, avgScore] = await Promise.all([
+            titlePromise,
+            summaryPromise,
+            Promise.all(drawPlayerRankingInListPromise),
+            drawCutoffEventTopChartPromise,
+            drawEventDatablockPromise,
+            avgScorePromise,
+        ]);
+
+        const list: Array<Image | Canvas> = [...summaryItems, line];
+        for (const r of drawPlayerRankingInListResult) {
+            if (r != undefined) {
+                list.push(r);
+            }
+        }
+        list.push(new Canvas(800, 50));
+        list.push(chartImage);
+
+        const [listImage, tipsImage] = await Promise.all([
+            drawDatablock({ list }),
+            drawTips({ text: `当期顶配：${Math.round(avgScore)}` }),
+        ]);
+
+        const all = [titleImage, eventBlockImage, listImage, tipsImage];
+        const buffer = await outputFinalBuffer({ imageList: all, useEasyBG: true, compress });
+        return [buffer];
+    });
 }
 
 export async function drawTopRateDetail(eventId: number, playerId: number, tier: number, maxCount: number, mainServer: Server, compress: boolean, day?: number, limit?: TopRateLimit): Promise<Array<Buffer | string>> {
@@ -431,95 +435,81 @@ export async function drawTopRateDetail(eventId: number, playerId: number, tier:
 }
 
 export async function drawTopRateSpeedRank(eventId: number, playerId: number, tier: number, maxCount: number, mainServer: Server, compress: boolean, apiData?: object, range?: TopRateTimeWindow): Promise<Array<Buffer | string>> {
-    if (range) return drawTopRateSpeedRankInWindow(eventId, mainServer, compress, range);
-    mainServer = checkCutoffEventIfNeedFallbackToUpperServer(eventId,mainServer)
-    console.log(eventId)
-    var cutoffEventTop = new CutoffEventTop(eventId, mainServer);
-    /*
-    if (cutoffEventTop.status != "in_progress") {
-        return [`当前主服务器: ${serverNameFullList[mainServer]}没有进行中的活动`]
-    }
-    */
-    if (playerId < 1 ){    // 如果不等于114514就返回缓存。缓存每隔5分钟刷新一次
-        if (TopRateSpeed) return TopRateSpeed   // 如果缓存不存在就走正常获取流程
-    }
-    let subTimeTips = (playerId==2)?'上个时段统计':'即刻统计'
-    var event = new Event(eventId);
-    const drawEventDatablockPromise = drawEventDatablock(event, [mainServer]).catch(err => {
-        logger('drawEventDatablock error:', err);
-        return null;
-    });
-    await cutoffEventTop.initFull(0);
-    if (!cutoffEventTop.isExist || !cutoffEventTop.points?.length) return ['该活动的前十榜单数据不足'];
-
-    const points = cutoffEventTop.points.map(point => ({ ...point, time: normalizeTimestamp(point.time) }));
-    const summary = summarizeTopRateSpeedHour(points);
-    if (!summary) return ['至少需要两次前十榜单记录'];
-    const sortUidList = summary.rows.map(row => row.uid);
-
-    // 判断是否在同一房间内
-    // 基本思路：抽取出同一时间value的人，数据越多越纯。但也不要太多
-    // [[1,2,3,4,5,6,8],[7,9]],[[1,2,3,4,5],[6,8],[7,9]]
-    // 就可以判断得出，[1,2,3,4,5]在同一辆车上,[6,8]在同一辆车上,[7,9]在同一辆车上
-    let possibleAtSameRoom = []
-    let tempArr1 = []
-    let tempArr2 = []
-    try{
-        const pureData = points.filter(({ time }) => time >= summary.from && time <= summary.last);
-        var timeList = [];  // 一共有多少个time（采集点）
-        for (let pd of pureData){
-            if (!timeList.includes(pd.time)) timeList.push(pd.time)
+    return runWithRenderScope(async () => {
+        if (range) return drawTopRateSpeedRankInWindow(eventId, mainServer, compress, range);
+        mainServer = checkCutoffEventIfNeedFallbackToUpperServer(eventId, mainServer)
+        var cutoffEventTop = new CutoffEventTop(eventId, mainServer);
+        if (playerId < 1) {    // 如果不等于114514就返回缓存。缓存每隔5分钟刷新一次
+            if (TopRateSpeed) return TopRateSpeed   // 如果缓存不存在就走正常获取流程
         }
-        // 获取uid
-        var uidList = []
-        for (let pd of pureData){
-            if (!uidList.includes(pd.uid)) uidList.push(pd.uid)
-        }
-        // 获取到采集点之后，开始对比采集点之间的不同
-        var timeListIndex = 0;
-        var valueChangeData = []
-        // 将每一次采集点之间的变动情况进行记录
-        for (let t = 0;t<timeList.length;t++){  // 便利timeList 。 t为timeList的Index
-            let tempData1 = []
-            let tempData2 = []
-            for(let pd of pureData){
-                if (pd.time == timeList[t]) tempData1.push(pd)
-                if (pd.time == timeList[t+1]) tempData2.push(pd)
+        let subTimeTips = (playerId == 2) ? '上个时段统计' : '即刻统计'
+        var event = new Event(eventId);
+        const drawEventDatablockPromise = drawEventDatablock(event, [mainServer]).catch(err => {
+            logger('drawEventDatablock error:', err);
+            return null;
+        });
+        await cutoffEventTop.initFull(0);
+        if (!cutoffEventTop.isExist || !cutoffEventTop.points?.length) return ['该活动的前十榜单数据不足'];
+
+        const points = cutoffEventTop.points.map(point => ({ ...point, time: normalizeTimestamp(point.time) }));
+        const summary = summarizeTopRateSpeedHour(points);
+        if (!summary) return ['至少需要两次前十榜单记录'];
+        const sortUidList = summary.rows.map(row => row.uid);
+
+        // 判断是否在同一房间内（使用 Map 按时间分组，将 O(T*N + T*U^2) 降为 O(N)）
+        let possibleAtSameRoom = []
+        try {
+            const pureData = points.filter(({ time }) => time >= summary.from && time <= summary.last);
+            const byTime = new Map<number, Map<number, number>>();
+            for (const pd of pureData) {
+                let group = byTime.get(pd.time);
+                if (!group) {
+                    group = new Map<number, number>();
+                    byTime.set(pd.time, group);
+                }
+                group.set(pd.uid, pd.value);
             }
-            let valueChangeUid = []
-            for(let tIndex1 = 0;tIndex1<tempData1.length;tIndex1++){
-                for(let tIndex2 = 0;tIndex2<tempData2.length;tIndex2++){
-                    if (tempData1[tIndex1].uid == tempData2[tIndex2].uid  && tempData1[tIndex1].value != tempData2[tIndex2].value) {
-                        valueChangeUid.push(tempData1[tIndex1].uid)
+            const timeList = Array.from(byTime.keys());
+            const valueChangeData: number[][] = [];
+            for (let t = 0; t < timeList.length; t++) {
+                const tempData1 = byTime.get(timeList[t]);
+                const tempData2 = t + 1 < timeList.length ? byTime.get(timeList[t + 1]) : undefined;
+                const valueChangeUid: number[] = [];
+                if (tempData1 && tempData2) {
+                    for (const [uid, val1] of tempData1) {
+                        const val2 = tempData2.get(uid);
+                        if (val2 !== undefined && val1 !== val2) {
+                            valueChangeUid.push(uid);
+                        }
                     }
                 }
+                valueChangeData.push(valueChangeUid);
             }
-            valueChangeData.push(valueChangeUid)
+            possibleAtSameRoom = inferPossibleRoomsByScoreChange(valueChangeData, sortUidList)
         }
-        possibleAtSameRoom =  inferPossibleRoomsByScoreChange(valueChangeData,sortUidList)
-    }
-    catch{
-        // TODO: 在房间出现变动的时候使用较多数据的一个房间进行判断。（已完成）
-    }
-    const columns: [string, number][] = [
-        ['排名', 200], ['UID', 300], ['昵称', 420], [playerId == 2 ? '统计时分数' : '分数', 275],
-        ['上下分差', 250], ['1小时内分差', 300], ['速度排名', 300], ['分数变动次数', 300],
-        ['把均PT', 200], ['前空白', 200], ['尾空白', 200], ['猜房间', 200],
-    ];
-    const rows = summary.rows.map((row, index) => {
-        const rating = getRatingByPlayer(points, row.uid);
-        const { leadingMinutes, trailingMinutes } = getTopRateBlankMinutes(rating, summary.from, summary.last);
-        return [
-            index + 1, row.uid, cutoffEventTop.getUserNameById(row.uid) || String(row.uid), row.score, row.gap,
-            row.gain ?? '--', row.gain == null ? '--' : 1 + summary.rows.filter(candidate => candidate.gain != null && candidate.gain > row.gain).length,
-            row.changeCount ?? '--', row.averageGain ?? '--',
-            `${leadingMinutes ?? '--'}min`, `${trailingMinutes ?? '--'}min`,
-            getPossibleRoom(possibleAtSameRoom, row.uid),
+        catch {
+            // ignore room inference errors
+        }
+        const columns: [string, number][] = [
+            ['排名', 200], ['UID', 300], ['昵称', 420], [playerId == 2 ? '统计时分数' : '分数', 275],
+            ['上下分差', 250], ['1小时内分差', 300], ['速度排名', 300], ['分数变动次数', 300],
+            ['把均PT', 200], ['前空白', 200], ['尾空白', 200], ['猜房间', 200],
         ];
+        const rows = summary.rows.map((row, index) => {
+            const rating = getRatingByPlayer(points, row.uid);
+            const { leadingMinutes, trailingMinutes } = getTopRateBlankMinutes(rating, summary.from, summary.last);
+            return [
+                index + 1, row.uid, cutoffEventTop.getUserNameById(row.uid) || String(row.uid), row.score, row.gap,
+                row.gain ?? '--', row.gain == null ? '--' : 1 + summary.rows.filter(candidate => candidate.gain != null && candidate.gain > row.gain).length,
+                row.changeCount ?? '--', row.averageGain ?? '--',
+                `${leadingMinutes ?? '--'}min`, `${trailingMinutes ?? '--'}min`,
+                getPossibleRoom(possibleAtSameRoom, row.uid),
+            ];
+        });
+        const timeTips = `统计时段：${changeTimefomant(summary.from, undefined, true)} - ${changeTimefomant(summary.last, undefined, true)}`;
+        return drawTopRateSpeedReport(mainServer, subTimeTips, columns, rows,
+            `${timeTips}\n次数按相邻榜单的增分统计，缺榜或分数回调时显示 --。\n仅在T10用户一直保持在一个房间，猜房间数据才具有可信度`, drawEventDatablockPromise, compress);
     });
-    const timeTips = `统计时段：${changeTimefomant(summary.from, undefined, true)} - ${changeTimefomant(summary.last, undefined, true)}`;
-    return drawTopRateSpeedReport(mainServer, subTimeTips, columns, rows,
-        `${timeTips}\n次数按相邻榜单的增分统计，缺榜或分数回调时显示 --。\n仅在T10用户一直保持在一个房间，猜房间数据才具有可信度`, drawEventDatablockPromise, compress);
 }
 
 function getTopRateBlankMinutes(rating: { time: number; value: number }[], start: number, end: number) {
@@ -1149,31 +1139,32 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
     //console.log(totalChangeCount)
     const strictMode = totalChangeCount>=strictCount ?true:false
     // 为了在后来的结算中排除这些已经高度绑定的结果
-    var sureMap = new Map<number,any[]>()  // uid对应的其他绝对同房uid
-    var sureAtSameRoomUidList = []
-    var sureAtSameRoomUidListFirst = []
+    var sureMap = new Map<number, number[]>()  // uid对应的其他绝对同房uid
+    var sureAtSameRoomUidList: number[] = []
+    var sureAtSameRoomUidListFirst: number[] = []
+    var roomAnchorUids: number[] = []
     if (uidSort) uidTotalList = uidSort
     for(let uid of uidTotalList){
         if (sureAtSameRoomUidList.includes(uid)) continue   // 性能优化
         var sureSameUidList = inferSureRoomsByScoreChange(valueChangeData,uid)
+        if (sureSameUidList.length > 0 && !roomAnchorUids.includes(uid)) {
+            roomAnchorUids.push(uid)
+        }
         if (sureSameUidList.length > 1){
             for(let sureSameUid of sureSameUidList){
                 if (!sureAtSameRoomUidList.includes(sureSameUid)){
                     sureAtSameRoomUidList.push(sureSameUid)
-                    sureMap.set(uid,sureSameUidList)
                 }
-                //console.log(sureSameUidList)
-                /*
-                if (sureSameUidList.length==5){   // 对于已经是等于5个的，直接push进去，不再参与循环
-                    console.log(sureSameUidList)
-                    sureSameUidList.forEach(x=>dupUid.push(x))
-                }
-                    */
+                sureMap.set(sureSameUid, sureSameUidList)
                 if (!sureAtSameRoomUidListFirst.includes(uid))  sureAtSameRoomUidListFirst.push(uid)   // 吧同房的第一个uid push进去
             }
-        
         }
-        
+    }
+    const fuzzyAssigned = new Map<number, { room: number[]; members: number[]; ratio: number; miss: number }>()
+    const canReclaim = (candidate: number, ratio: number, miss: number, roomLeft: number): boolean => {
+        const prev = fuzzyAssigned.get(candidate)
+        if (!prev) return false
+        return prev.members.length <= roomLeft && ratio > prev.ratio && miss < prev.miss
     }
     for(let utl = 0;utl<uidTotalList.length;utl++){
         if (dupUid.includes(uidTotalList[utl])) continue  // 掩耳盗铃，但是确实可以避免一些问题
@@ -1219,17 +1210,22 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
         let possibleAtSameRoomTemp = []
         let possibleAtSameRoomRatioTemp = []
         const roomLeft = EVENT_TOP_ROOM_SIZE - sureAtSameRoom.length
-        const qualifiedCandidates = new Map<number, { rule: 1 | 2; members: number[] }>()
+        const qualifiedCandidates = new Map<number, { rule: 1 | 2; members: number[]; ratio: number; miss: number }>()
+        const matchedInfo = new Map<number, { ratio: number; miss: number }>()
         const eligibleMembers = new Set<number>(sureAtSameRoom)
         if (!strictMode && roomLeft > 0) {
             for (let i = 0; i < tempUidList.length; i++) {
                 const candidate = tempUidList[i]
                 const candidateChanges = tempUidListAppearCount[i]
                 const together = tempUidListAppearCountInCurrentUidChange[i]
-                if (together < minTogetherCount || dupUid.includes(candidate) || sureAtSameRoom.includes(candidate)) continue
+                if (together < minTogetherCount || sureAtSameRoom.includes(candidate)) continue
+                const large = Math.max(candidateChanges, currentUidChange.length)
+                const ratio = together / large
+                const miss = large - together
+                if (dupUid.includes(candidate) && !canReclaim(candidate, ratio, miss, roomLeft)) continue
 
                 let rule: 1 | 2
-                if (together / Math.max(candidateChanges, currentUidChange.length) > sameRoomRatioConfidence) {
+                if (ratio > sameRoomRatioConfidence) {
                     rule = 1
                 } else if (candidateChanges < currentUidChange.length && together / candidateChanges > sameRoomRatioConfidence) {
                     rule = 2
@@ -1237,13 +1233,48 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
                     continue
                 }
 
-                const members = (sureMap.get(candidate) ?? [candidate]).filter(member => !dupUid.includes(member))
-                qualifiedCandidates.set(candidate, { rule, members })
+                const prev = fuzzyAssigned.get(candidate)
+                const rawMembers = sureMap.get(candidate) ?? (prev ? prev.members : [candidate])
+                const members = rawMembers.filter(member => !dupUid.includes(member) || prev?.members.includes(member))
+                if (members.length === 0 || members.length > roomLeft) continue
+                qualifiedCandidates.set(candidate, { rule, members, ratio, miss })
                 for (const member of members) eligibleMembers.add(member)
             }
         }
         // Only compare alternatives when the eligible players cannot all fit in this room.
         const hasOverflow = eligibleMembers.size > EVENT_TOP_ROOM_SIZE
+        const hasBetterRoomForCandidate = (candidateUid: number, candidateMembers: number[], ratioValue: number, missCount: number): boolean => {
+            for (let m = 0; m < roomAnchorUids.length; m++) {
+                const otherAnchor = roomAnchorUids[m]
+                if (otherAnchor == uid || otherAnchor == candidateUid || dupUid.includes(otherAnchor) || sureAtSameRoom.includes(otherAnchor)) continue
+                const otherMembers = (sureMap.get(otherAnchor) ?? [otherAnchor]).filter(member => !dupUid.includes(member))
+                if (otherMembers.length === 0 || otherMembers.includes(candidateUid) || otherMembers.length + candidateMembers.length > EVENT_TOP_ROOM_SIZE) continue
+                if (qualifiedCandidates.has(otherAnchor) && sureAtSameRoom.length + candidateMembers.length + otherMembers.length <= EVENT_TOP_ROOM_SIZE) continue
+                if (findIndexOfArray(uidTotalList, otherAnchor) <= utl && findIndexOfArray(uidTotalList, candidateUid) <= utl) continue
+                let candidateChanges = 0
+                let otherChanges = 0
+                let togetherWithOther = 0
+                for (const uidArray of valueChangeData) {
+                    if (uidArray.length >= 11) continue
+                    const hasCandidate = uidArray.includes(candidateUid)
+                    const hasOther = uidArray.includes(otherAnchor)
+                    if (hasCandidate) candidateChanges++
+                    if (hasOther) otherChanges++
+                    if (hasCandidate && hasOther) togetherWithOther++
+                }
+                if (togetherWithOther < minTogetherCount) continue
+                const largeWithOther = Math.max(candidateChanges, otherChanges)
+                const qualifiesWithOther = (togetherWithOther / largeWithOther) > sameRoomRatioConfidence ||
+                    (candidateChanges !== otherChanges && (togetherWithOther / Math.min(candidateChanges, otherChanges)) > sameRoomRatioConfidence)
+                const ratioWithOther = togetherWithOther / largeWithOther
+                const missWithOther = largeWithOther - togetherWithOther
+                if (qualifiesWithOther && ratioWithOther > ratioValue && missWithOther < missCount) {
+                    console.log(`候选更优同房跳过: 当前${uid} 候选${candidateUid} 存在更优锚点${otherAnchor} 比例：${ratioWithOther} > ${ratioValue} 漏拍：${missWithOther} < ${missCount}`)
+                    return true
+                }
+            }
+            return false
+        }
         let skipCompare = false
         for(let i = 0;i<tempUidList.length;i++){
             // 26.9.23： 如果sureAtSameRoomUidList.includes，则表示主动跳过同房的列表，导致同房会单独另起一个房间
@@ -1258,10 +1289,8 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
             let smallCountInPart = (tempUidListAppearCountInCurrentUidChange[i] > currentUidChange.length)?currentUidChange.length:tempUidListAppearCountInCurrentUidChange[i]
             // 2026-08-31: 从绝对同房中寻找是否有更好的同房列表。例如跟当前跟同房A 同房B都符合条件，但是同房B的条件更加符合，因此跳过。
             // 比例更高还不够：漏拍次数相同只是各漏了不同的一拍。只有锚点漏拍更少，才算另一间更紧的房。
-            //console.log(`${uid} VS ${tempUidList[i]} 总出现次数：${currentUidChange.length}  ${tempUidList[i]} 总出现次数：${tempUidListAppearCount[i]} 同时变动次数：${tempUidListAppearCountInCurrentUidChange[i]} 待查UID同时变动 / 当前查询总变动：${tempUidListAppearCountInCurrentUidChange[i] /currentUidChange.length}`)
-            //console.log(tempUidList[i],dupUid.includes(tempUidList[i]))
-            if (smallCountInPart>= minTogetherCount && !dupUid.includes(tempUidList[i])){     // 最小同房次数且 UID 未分组
-                const candidate = qualifiedCandidates.get(tempUidList[i])
+            const candidate = qualifiedCandidates.get(tempUidList[i])
+            if (smallCountInPart>= minTogetherCount && (candidate || !dupUid.includes(tempUidList[i]))){     // 最小同房次数且 UID 未分组（或可回退重分配）
                 if (candidate?.rule === 1) {
 
                     let ratioValue = smallCountInPart /largeCountInTotal    // 记录当前的可能度
@@ -1269,7 +1298,9 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
                     for (let m = 0; hasOverflow && m < sureAtSameRoomUidListFirst.length; m++) {
                         let index = findIndexOfArray(tempUidList,sureAtSameRoomUidListFirst[m])
                         if (tempUidList[index] == uid ||tempUidList[index]==tempUidList[i] ) continue // 重复uid不判断
-                        if (index == -1) break
+                        if (index == -1) continue
+                        const otherMembers = (sureMap.get(tempUidList[index]) ?? [tempUidList[index]]).filter(member => !dupUid.includes(member))
+                        if (otherMembers.length === 0 || sureAtSameRoom.length + candidate.members.length + otherMembers.length <= EVENT_TOP_ROOM_SIZE) continue
                         let largeCountInTotalNew = (tempUidListAppearCount[index] > currentUidChange.length)?tempUidListAppearCount[index]:currentUidChange.length
                         let smallCountInPartNew = (tempUidListAppearCountInCurrentUidChange[index] > currentUidChange.length)?currentUidChange.length:tempUidListAppearCountInCurrentUidChange[index]
                         let ratioValueOfSameRoomUid = smallCountInPartNew / largeCountInTotalNew
@@ -1282,12 +1313,16 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
                             break
                         }
                     }
+                    if (!findGreaterResult) {
+                        findGreaterResult = hasBetterRoomForCandidate(tempUidList[i], candidate.members, ratioValue, largeCountInTotal - smallCountInPart)
+                    }
                     if (!findGreaterResult){
                         const matchedRatio = smallCountInPart / largeCountInTotal
                         for (const sml of candidate.members){
                             if (possibleAtSameRoomTemp.includes(sml) || sureAtSameRoom.includes(sml)) continue
                             possibleAtSameRoomTemp.push(sml)
                             possibleAtSameRoomRatioTemp.push(matchedRatio)
+                            matchedInfo.set(sml, { ratio: candidate.ratio, miss: candidate.miss })
                         }
 
                         console.log(`G1: 判定同房 ${uid} 总出现次数：${currentUidChange.length}  ${tempUidList[i]} 总出现次数：${tempUidListAppearCount[i]} 同时变动次数：${tempUidListAppearCountInCurrentUidChange[i]} 最小同房/最大变动次数：${smallCountInPart /largeCountInTotal} > ${sameRoomRatioConfidence} / 规则1`)
@@ -1302,8 +1337,10 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
                     let findGreaterResult = false // 是否找到更好的结果
                     for (let m = 0; hasOverflow && m < sureAtSameRoomUidListFirst.length; m++) {
                         let index = findIndexOfArray(tempUidList,sureAtSameRoomUidListFirst[m])
-                        if (index == -1) break
+                        if (index == -1) continue
                         if (tempUidList[index] == uid ||tempUidList[index]==tempUidList[i]) continue // 重复uid不判断
+                        const otherMembers = (sureMap.get(tempUidList[index]) ?? [tempUidList[index]]).filter(member => !dupUid.includes(member))
+                        if (otherMembers.length === 0 || sureAtSameRoom.length + candidate.members.length + otherMembers.length <= EVENT_TOP_ROOM_SIZE) continue
                         if (tempUidListAppearCount[index] < currentUidChange.length && currentUidChange.length >= tempUidListAppearCountInCurrentUidChange[index]){
                             let largeCountInTotalNew = (tempUidListAppearCount[index] > currentUidChange.length)?tempUidListAppearCount[index]:currentUidChange.length
                             let smallCountInPartNew = (tempUidListAppearCountInCurrentUidChange[index] > currentUidChange.length)?currentUidChange.length:tempUidListAppearCountInCurrentUidChange[index]
@@ -1317,19 +1354,23 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
                             }
                         }
                     }
+                    if (!findGreaterResult) {
+                        findGreaterResult = hasBetterRoomForCandidate(tempUidList[i], candidate.members, ratioValue, largeCountInTotal - smallCountInPart)
+                    }
                     if (!findGreaterResult){
                         const matchedRatio = smallCountInPart / largeCountInTotal
                         for (const sml of candidate.members){
                             if (possibleAtSameRoomTemp.includes(sml) || sureAtSameRoom.includes(sml)) continue
                             possibleAtSameRoomTemp.push(sml)
                             possibleAtSameRoomRatioTemp.push(matchedRatio)
+                            matchedInfo.set(sml, { ratio: candidate.ratio, miss: candidate.miss })
                         }
                         console.log(`G2: 判定同房 ${uid} 总出现次数：${currentUidChange.length}  ${tempUidList[i]} 总出现次数：${tempUidListAppearCount[i]} 同时变动次数：${tempUidListAppearCountInCurrentUidChange[i]} 待查UID同时变动 / 待查UID总变动：${tempUidListAppearCountInCurrentUidChange[i] / tempUidListAppearCount[i]} > ${sameRoomRatioConfidence} / 规则2`)
                     }
                     if (findGreaterResult) continue
                 }
                 // 如果当前查询UID变动小于待查UID变动呢？
-                else if(roomLeft > possibleAtSameRoomTemp.length && currentUidChange.length >= tempUidListAppearCountInCurrentUidChange[i] && (tempUidListAppearCountInCurrentUidChange[i] /currentUidChange.length) > sameRoomRatioToTotalConfidence && tempUidListAppearCount[i] > currentUidChange.length){           // 如果最小同房次数 / 最大房间数量 > sameRoomRatioConfidence比例
+                else if(!dupUid.includes(tempUidList[i]) && roomLeft > possibleAtSameRoomTemp.length && currentUidChange.length >= tempUidListAppearCountInCurrentUidChange[i] && (tempUidListAppearCountInCurrentUidChange[i] /currentUidChange.length) > sameRoomRatioToTotalConfidence && tempUidListAppearCount[i] > currentUidChange.length){           // 如果最小同房次数 / 最大房间数量 > sameRoomRatioConfidence比例
                     // 房间已满 5 人就不再记规则3。满员后没有空位，也不能把当前房间整间推迟。
                     // 如果 当前查询UID的变动 大于等于 待查UID同时变动 且 （待查UID同时变动 / 当前查询总变动） >  sameRoomRatioToTotalConfidence(0.76)(10/13)
                     if(!skipCompare)skipCompare = true  // 让后面的流程来匹配
@@ -1412,15 +1453,34 @@ function inferPossibleRoomsByScoreChange(valueChangeData: number[][] = [],uidSor
             }
         }
         for(let f of possibleAtSameRoom){
-            if (finalResultIn.length < EVENT_TOP_ROOM_SIZE && !finalResultIn.includes(f)){
-                finalResultIn.push(f)
-                dupUid.push(f)
+            if (finalResultIn.includes(f)) continue
+            const prev = fuzzyAssigned.get(f)
+            const group = sureMap.get(f) ?? (prev ? prev.members : [f])
+            const activeGroup = group.filter(member => !dupUid.includes(member) || prev?.members.includes(member))
+            if (activeGroup.length === 0 || finalResultIn.length + activeGroup.length > EVENT_TOP_ROOM_SIZE) continue
+            const info = matchedInfo.get(f) ?? { ratio: 0, miss: Infinity }
+            const entry = {
+                room: finalResultIn,
+                members: activeGroup,
+                ratio: info.ratio,
+                miss: info.miss,
+            }
+            for (const member of activeGroup) {
+                const memberPrev = fuzzyAssigned.get(member)
+                if (memberPrev) {
+                    const prevIdx = memberPrev.room.indexOf(member)
+                    if (prevIdx !== -1) memberPrev.room.splice(prevIdx, 1)
+                } else if (!dupUid.includes(member)) {
+                    dupUid.push(member)
+                }
+                finalResultIn.push(member)
+                fuzzyAssigned.set(member, entry)
             }
         }
         if (finalResultIn.length != 0)finalResultOut.push(finalResultIn)
     }
     //console.log(finalResultOut)
-    return finalResultOut
+    return finalResultOut.filter(room => room.length > 0)
 }
 
 function getPlayerRatingChanges(playerRating: Array<{

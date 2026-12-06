@@ -2,10 +2,14 @@ import { callAPIAndCacheResponse } from '@/api/getApi'
 import { Image, loadImage } from 'skia-canvas'
 import { downloadFile } from '@/api/downloadFile'
 import { getServerByPriority, Server } from '@/types/Server'
-import mainAPI from '@/types/_Main'
+import mainAPI, { getMainAPIRevision } from '@/types/_Main'
 import { Bestdoriurl } from '@/config'
+import { arraysEqual } from '@/api/utils'
 import { stringToNumberArray } from '@/types/utils'
 import { assetErrorImageBuffer } from "@/image/utils";
+import { getOrComputeScoped, loadImageScoped } from '@/image/renderScope';
+import { renderRoundedJacket65 } from '@/image/surfaceShadow';
+import { Canvas } from 'skia-canvas';
 import { cardInfo } from '@/teamBuilder/types'
 
 export const difficultyName = {//难度名称
@@ -36,6 +40,91 @@ export const difficultyNameList = [ //难度名称List
     'expert',
     'special'
 ]
+
+export function normalizeSongDifficulty(rawDifficulty: any): Song['difficulty'] {
+    if (!rawDifficulty || typeof rawDifficulty !== 'object') {
+        return {};
+    }
+    const normalized: Song['difficulty'] = {};
+    for (const key of Object.keys(rawDifficulty)) {
+        const entry = rawDifficulty[key];
+        if (!entry || typeof entry !== 'object') {
+            continue;
+        }
+        normalized[key as any] = Array.isArray(entry.publishedAt)
+            ? { ...entry, publishedAt: stringToNumberArray(entry.publishedAt) }
+            : { ...entry };
+    }
+    return normalized;
+}
+
+export function mergeTimestampArrays(
+    primary?: Array<number | null>,
+    fallback?: Array<number | null>,
+): Array<number | null> {
+    const len = Math.max(primary?.length ?? 0, fallback?.length ?? 0);
+    const merged: Array<number | null> = [];
+    for (let i = 0; i < len; i++) {
+        merged.push(primary?.[i] ?? fallback?.[i] ?? null);
+    }
+    return merged;
+}
+
+export function mergeSongDifficulty(
+    primary: Song['difficulty'],
+    fallback: Song['difficulty'],
+): Song['difficulty'] {
+    const merged: Song['difficulty'] = {};
+    const keys = new Set([
+        ...Object.keys(fallback ?? {}),
+        ...Object.keys(primary ?? {}),
+    ]);
+    for (const key of keys) {
+        const fallbackEntry = fallback?.[key as any];
+        const primaryEntry = primary?.[key as any];
+        if (primaryEntry && fallbackEntry) {
+            const entry = { ...fallbackEntry, ...primaryEntry };
+            if (Array.isArray(primaryEntry.publishedAt) || Array.isArray(fallbackEntry.publishedAt)) {
+                entry.publishedAt = mergeTimestampArrays(primaryEntry.publishedAt, fallbackEntry.publishedAt);
+            }
+            merged[key as any] = entry;
+        } else {
+            const entry = primaryEntry ?? fallbackEntry;
+            merged[key as any] = entry.publishedAt
+                ? { ...entry, publishedAt: [...entry.publishedAt] }
+                : { ...entry };
+        }
+    }
+    return merged;
+}
+
+export function isSongDetailStale(songData: any, mainSongData: any): boolean {
+    if (!mainSongData) {
+        return false;
+    }
+    const detailPublishedAt = stringToNumberArray(songData?.publishedAt ?? []);
+    const mainPublishedAt = stringToNumberArray(mainSongData?.publishedAt ?? []);
+    if (!arraysEqual(detailPublishedAt, mainPublishedAt)) {
+        return true;
+    }
+    const mainDiff = mainSongData?.difficulty;
+    const detailDiff = songData?.difficulty;
+    if (mainDiff && typeof mainDiff === 'object') {
+        for (const key of Object.keys(mainDiff)) {
+            if (!detailDiff || !detailDiff[key]) {
+                return true;
+            }
+            const mainDiffPublished = mainDiff[key]?.publishedAt;
+            if (Array.isArray(mainDiffPublished)) {
+                const detailDiffPublished = stringToNumberArray(detailDiff[key]?.publishedAt ?? []);
+                if (!arraysEqual(detailDiffPublished, stringToNumberArray(mainDiffPublished))) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 
 export class Song {
     songId: number;
@@ -108,7 +197,6 @@ export class Song {
     }
 
     isInitfull = false
-    private jacketImagePromises = new Map<string, Promise<Image>>()
 
     constructor(songId: number,apiData?:object) {
         this.songId = songId
@@ -128,7 +216,7 @@ export class Song {
         this.musicTitle = songData['musicTitle']
         this.publishedAt = songData['publishedAt'] ? stringToNumberArray(songData['publishedAt']) : [];
         this.closedAt = songData['closedAt'] ? stringToNumberArray(songData['closedAt']) : [];
-        this.difficulty = songData['difficulty']
+        this.difficulty = normalizeSongDifficulty(songData['difficulty'])
         this.length = songData['length']
         this.notes = songData['notes']
         this.bpm = songData['bpm']
@@ -154,6 +242,10 @@ export class Song {
         if (this.isExist == false) {
             return
         }
+        const prevPublishedAt = this.publishedAt;
+        const prevClosedAt = this.closedAt;
+        const prevDifficulty = this.difficulty;
+
         const songData = await this.getData()
 
         this.data = songData
@@ -162,9 +254,12 @@ export class Song {
         this.bandId = songData['bandId']
         this.jacketImage = songData['jacketImage']
         this.musicTitle = songData['musicTitle']
-        this.publishedAt = songData['publishedAt'] ? stringToNumberArray(songData['publishedAt']) : [];
-        this.closedAt = songData['closedAt'] ? stringToNumberArray(songData['closedAt']) : [];
-        this.difficulty = songData['difficulty']
+        const detailPublishedAt = songData['publishedAt'] ? stringToNumberArray(songData['publishedAt']) : [];
+        const detailClosedAt = songData['closedAt'] ? stringToNumberArray(songData['closedAt']) : [];
+        const detailDifficulty = normalizeSongDifficulty(songData['difficulty']);
+        this.publishedAt = mergeTimestampArrays(detailPublishedAt, prevPublishedAt);
+        this.closedAt = mergeTimestampArrays(detailClosedAt, prevClosedAt);
+        this.difficulty = mergeSongDifficulty(detailDifficulty, prevDifficulty);
         this.length = songData['length']
         this.notes = songData['notes']
         this.bpm = songData['bpm']
@@ -183,7 +278,15 @@ export class Song {
         this.isInitfull = true
     }
     async getData() {
-        const songData = await callAPIAndCacheResponse(`${Bestdoriurl}/api/songs/${this.songId}.json`,1,3,false,0)
+        let songData = await callAPIAndCacheResponse(`${Bestdoriurl}/api/songs/${this.songId}.json`, 1, 3, false, 0)
+        const mainSongData = mainAPI['songs']?.[this.songId.toString()]
+        if (isSongDetailStale(songData, mainSongData)) {
+            try {
+                songData = await callAPIAndCacheResponse(`${Bestdoriurl}/api/songs/${this.songId}.json`, 0, 1, false, 2)
+            } catch {
+                // Fall back to cached songData when offline or upstream refresh fails; initFull merges mainAPI timestamps.
+            }
+        }
         return songData
     }
     isAvailableOn(server: Server, time: number): boolean {
@@ -194,32 +297,38 @@ export class Song {
     getSongRip(): number {
         return Math.ceil(this.songId / 10) * 10
     }
+    private async fetchSongJacketBufferWithFallback(jacketImageUrl: string): Promise<Buffer> {
+        let jacketImageBuffer = await downloadFile(jacketImageUrl);
+        if (jacketImageBuffer.equals(assetErrorImageBuffer)) {
+            console.log("download failed, try to download jacket from other servers");
+            const servers = ['jp', 'cn', 'en', 'tw', 'kr'];
+            const jacketImageName = this.jacketImage[this.jacketImage.length - 1];
+            for (const server of servers) {
+                const retryUrl = `${Bestdoriurl}/assets/${server}/musicjacket/musicjacket${this.getSongRip()}_rip/assets-star-forassetbundle-startapp-musicjacket-musicjacket${this.getSongRip()}-${jacketImageName.toLowerCase()}-jacket.png`;
+                jacketImageBuffer = await downloadFile(retryUrl, true, false, 1);
+                if (!jacketImageBuffer.equals(assetErrorImageBuffer)) break;
+            }
+        }
+        return jacketImageBuffer;
+    }
+
     async getSongJacketImage(displayedServerList: Server[] = [Server.jp, Server.cn],cacheOnly=false): Promise<Image> {
         const jacketImageUrl = this.getSongJacketImageURL(displayedServerList)
-        const cached = this.jacketImagePromises.get(jacketImageUrl)
-        if (cached) {
-            const image = await cached
-            return cacheOnly ? null : image
-        }
-        const pending = (async () => {
-            var jacketImageBuffer = await downloadFile(jacketImageUrl)
-            //下载失败自动尝试切换服务器下载
-            if (jacketImageBuffer.equals(assetErrorImageBuffer)) {
-                console.log("download failed, try to download jacket from other servers")
-                const servers = ['jp', 'cn', 'en', 'tw', 'kr'];
-                var jacketImageName = this.jacketImage[this.jacketImage.length - 1];
-                for (const server of servers) {
-                    const retryUrl = `${Bestdoriurl}/assets/${server}/musicjacket/musicjacket${this.getSongRip()}_rip/assets-star-forassetbundle-startapp-musicjacket-musicjacket${this.getSongRip()}-${jacketImageName.toLowerCase()}-jacket.png`;
-                    jacketImageBuffer = await downloadFile(retryUrl, true, false, 1);
-                    if (!jacketImageBuffer.equals(assetErrorImageBuffer)) break;
-                }
-            }
-            return await loadImage(jacketImageBuffer)
-        })()
-        this.jacketImagePromises.set(jacketImageUrl, pending)
-        pending.catch(() => this.jacketImagePromises.delete(jacketImageUrl))
-        const image = await pending
+        const image = await loadImageScoped(jacketImageUrl, () => this.fetchSongJacketBufferWithFallback(jacketImageUrl))
         return cacheOnly ? null : image
+    }
+    /**
+     * Renders a 68x70 rounded 65x65 list jacket in memory using the startup pre-generated
+     * frame overlay + 1-step (400->130->65) downsampling. Deduplicated within the current
+     * render scope and released immediately afterwards (0 disk thumb files, 0 MB idle RAM).
+     */
+    async getSongJacketThumbnail65(displayedServerList: Server[] = [Server.jp, Server.cn]): Promise<Canvas> {
+        const jacketImageUrl = this.getSongJacketImageURL(displayedServerList)
+        return getOrComputeScoped(`jk65:${jacketImageUrl}`, async () => {
+            const rawBuffer = await this.fetchSongJacketBufferWithFallback(jacketImageUrl)
+            const rawImg = new Image(rawBuffer)
+            return renderRoundedJacket65(rawImg)
+        })
     }
     async getSongJacketBuffer(displayedServerList: Server[] = [Server.jp, Server.cn],cacheOnly=false): Promise<Buffer> {
         const jacketImageUrl = this.getSongJacketImageURL(displayedServerList)
@@ -597,8 +706,9 @@ export function getPresentSongList(mainServer: Server, start: number = Date.now(
                 songList.push(song)
             }
             for (let i in song.difficulty) {
-                if (song.difficulty[i].publishedAt != undefined) {
-                    if (song.difficulty[i].publishedAt[mainServer] <= end && song.difficulty[i].publishedAt[mainServer] >= start) {
+                const diffPublishedAt = song.difficulty[i].publishedAt?.[mainServer];
+                if (diffPublishedAt != null) {
+                    if (diffPublishedAt <= end && diffPublishedAt >= start) {
                         songList.push(song)
                     }
                 }
@@ -621,41 +731,94 @@ export interface SongMetaSkill {
 
 export const defaultSongMetaSkill: Readonly<SongMetaSkill> = { scoreUp: 100, duration: 7 }
 
-export function getMetaRanking(Fever: boolean, mainServer: Server, skill?: SongMetaSkill): songInRank[] {
-    var songIdList = Object.keys(mainAPI['meta'])
-    var songRankList: songInRank[] = []
-    //var currentDateTime = new Date().getTime()
-    for (let i = 0; i < songIdList.length; i++) {
-        const songId = songIdList[i];
-        var song = new Song(parseInt(songId))
-        //如果在所选服务器都没有发布，则跳过
-        if (song.publishedAt[mainServer] == null ||Object.keys(song.notes).length == 0 ) { //song.publishedAt[mainServer] < currentDateTime
-            continue
-        }
+let metaRankingCacheSongsRef: object | null = null;
+let metaRankingCacheMetaRef: object | null = null;
+let metaRankingCacheSongsCount = -1;
+let metaRankingCacheRevision = -1;
+const defaultMetaRankingCache = new Map<string, ReadonlyArray<songInRank>>();
 
-        //如果没有meta数据，则跳过
-        if (song.hasMeta == false) {
-            continue
+let allSongsCacheSongsRef: object | null = null;
+let allSongsCacheMetaRef: object | null = null;
+let allSongsCacheCount = -1;
+let allSongsCacheRevision = -1;
+let allSongsCachedList: Song[] = [];
+
+export function getAllSongsCached(): Song[] {
+    const songsObj = mainAPI['songs'];
+    const metaObj = mainAPI['meta'];
+    if (!songsObj) return [];
+    const keys = Object.keys(songsObj);
+    const rev = typeof getMainAPIRevision === 'function' ? getMainAPIRevision() : 0;
+    if (
+        songsObj !== allSongsCacheSongsRef ||
+        metaObj !== allSongsCacheMetaRef ||
+        keys.length !== allSongsCacheCount ||
+        rev !== allSongsCacheRevision
+    ) {
+        allSongsCacheSongsRef = songsObj;
+        allSongsCacheMetaRef = metaObj;
+        allSongsCacheCount = keys.length;
+        allSongsCacheRevision = rev;
+        allSongsCachedList = keys.map((k) => new Song(Number(k)));
+    }
+    return allSongsCachedList;
+}
+
+export function getMetaRanking(Fever: boolean, mainServer: Server, skill?: SongMetaSkill): songInRank[] {
+    const isDefaultSkill =
+        skill === undefined ||
+        (skill.scoreUp === defaultSongMetaSkill.scoreUp && skill.duration === defaultSongMetaSkill.duration);
+    const songsObj = mainAPI['songs'];
+    const metaObj = mainAPI['meta'];
+    const metaKeys = Object.keys(metaObj ?? {});
+    const rev = typeof getMainAPIRevision === 'function' ? getMainAPIRevision() : 0;
+
+    if (
+        songsObj !== metaRankingCacheSongsRef ||
+        metaObj !== metaRankingCacheMetaRef ||
+        metaKeys.length !== metaRankingCacheSongsCount ||
+        rev !== metaRankingCacheRevision
+    ) {
+        metaRankingCacheSongsRef = songsObj;
+        metaRankingCacheMetaRef = metaObj;
+        metaRankingCacheSongsCount = metaKeys.length;
+        metaRankingCacheRevision = rev;
+        defaultMetaRankingCache.clear();
+    }
+
+    const cacheKey = `${Fever ? 1 : 0}:${mainServer}`;
+    if (isDefaultSkill && defaultMetaRankingCache.has(cacheKey)) {
+        return defaultMetaRankingCache.get(cacheKey)!.map((item) => ({ ...item }));
+    }
+
+    const songRankList: songInRank[] = [];
+    const allSongs = getAllSongsCached();
+    for (let i = 0; i < allSongs.length; i++) {
+        const song = allSongs[i];
+        if (!song.hasMeta) continue;
+        if (song.publishedAt[mainServer] == null || !song.notes || Object.keys(song.notes).length === 0) {
+            continue;
         }
-        //有一些song没有4 difficulty
-        for (var j in song.difficulty) {
-            var difficulty = parseInt(j)
-            var meta = song.calcMeta(Fever, difficulty, skill?.scoreUp, skill?.duration)
+        for (const j in song.difficulty) {
+            const difficulty = parseInt(j);
+            const meta = song.calcMeta(Fever, difficulty, skill?.scoreUp, skill?.duration);
             songRankList.push({
                 songId: song.songId,
-                difficulty: difficulty,
-                meta: meta,
-                rank: 0
-            })
+                difficulty,
+                meta,
+                rank: 0,
+            });
         }
     }
-    songRankList.sort((a, b) => {
-        return b.meta - a.meta
-    })
+    songRankList.sort((a, b) => b.meta - a.meta);
     for (let i = 0; i < songRankList.length; i++) {
-        songRankList[i].rank = i
+        songRankList[i].rank = i;
     }
-    return songRankList
+
+    if (isDefaultSkill) {
+        defaultMetaRankingCache.set(cacheKey, songRankList.map((item) => ({ ...item })));
+    }
+    return songRankList;
 }
 
 export function calcLoseFire(song1:Song,song2:Song,fever:boolean,diffId1:number,diffId2:number,mainServer:Server){ // 亏火计算，没写完，用到再写

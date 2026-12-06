@@ -1,6 +1,7 @@
 import { logger } from '@/logger';
 import { Chart } from 'chart.js';
 import { Canvas, Image } from 'skia-canvas';
+import { drawCrispImage } from '@/image/resample';
 import { inheritSurfaceDecorations } from '@/image/surfaceShadow';
 
 export function stackImage(list: Array<Image | Canvas>,AutoDispose:boolean = false) {
@@ -65,10 +66,12 @@ export function resizeImage({
         height = height * widthMax / width
         width = widthMax
     }
-    var canvas = new Canvas(width, height)
+    const targetW = Math.max(1, Math.round(width));
+    const targetH = Math.max(1, Math.round(height));
+    var canvas = new Canvas(targetW, targetH)
     var ctx = canvas.getContext('2d')
-    ctx.drawImage(image, 0, 0, width, height)
-    inheritSurfaceDecorations(canvas, image, 0, 0, width / image.width, height / image.height)
+    drawCrispImage(ctx, image, 0, 0, targetW, targetH)
+    inheritSurfaceDecorations(canvas, image, 0, 0, targetW / image.width, targetH / image.height)
     return canvas
 }
 

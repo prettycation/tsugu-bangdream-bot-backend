@@ -13,6 +13,7 @@ import { roomListRouter } from '@/routers/roomList';
 import { searchCardRouter } from '@/routers/searchCard';
 import { searchCharacterRouter } from '@/routers/searchCharacter';
 import { searchEventRouter } from '@/routers/searchEvent';
+import { eventCalendarRouter } from '@/routers/eventCalendar';
 import { searchEventVoiceRouter } from '@/routers/searchEventVoice';
 import { searchGachaRouter } from '@/routers/searchGacha';
 import { searchPlayerRouter } from '@/routers/searchPlayer';
@@ -54,7 +55,11 @@ import { monthlyRankingTopSleepStatRouter } from '@/monthlyRanking/routers/month
 import { monthlyRankingTopRunningStatusRouter } from '@/monthlyRanking/routers/monthlyRankingTopRunningStatus';
 import { monthlyRankingTop10Router } from '@/routers/monthlyRankingTop10';
 import { songTop10Router } from '@/routers/songTop10';
+import { botErrorPageMiddleware } from '@/routers/errorPageMiddleware';
 import { Canvas } from 'skia-canvas';
+import { isMainThread } from 'worker_threads';
+import { startRemoteConfigSync } from '@/api/configSync';
+import { reloadLocalConfigFiles } from '@/types/_Main';
 
 
 
@@ -64,6 +69,7 @@ dotenv.config();
 
 const app = express();
 
+app.use(botErrorPageMiddleware);
 app.use(express.json());
 
 // Liveness only; external APIs and MongoDB have independent availability.
@@ -77,6 +83,7 @@ app.use('/roomList', roomListRouter);
 app.use('/searchCard', searchCardRouter);
 app.use('/searchCharacter', searchCharacterRouter);
 app.use('/searchEvent', searchEventRouter);
+app.use('/eventCalendar', eventCalendarRouter);
 app.use('/searchEventVoice', searchEventVoiceRouter);
 app.use('/searchGacha', searchGachaRouter);
 app.use('/searchPlayer', searchPlayerRouter);
@@ -148,6 +155,14 @@ app.use((req, res) => {
     res.status(404).send('404 Not Found');
 });
 
+app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    logger('expressMainThread', err);
+    if (res.headersSent) return;
+    const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+    const message = status >= 500 ? '内部错误' : (err?.message || '参数错误');
+    res.status(status).json({ status: 'failed', data: message });
+});
+
 app.listen(port, () => {
     logger(`expressMainThread`, `listening on port ${port}`);
 });
@@ -168,3 +183,8 @@ function measureLag(interval = 350) {
   }
   
   measureLag();
+  if (isMainThread) {
+    startRemoteConfigSync({
+      onUpdated: () => reloadLocalConfigFiles(true),
+    });
+  }
