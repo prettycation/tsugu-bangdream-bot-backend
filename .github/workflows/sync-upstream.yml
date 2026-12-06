@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/resolve-upstream-20261206.sh
 concurrency:
   group: sync-upstream-main
   cancel-in-progress: false
@@ -35,9 +39,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c sync-candidate
           if ! git merge --no-ff --no-edit FETCH_HEAD; then
-            git merge --abort
-            echo "::error::Upstream merge conflict; main was not changed."
-            exit 1
+            # Reviewed one-time resolution for the exact upstream revision.
+            # Any other conflict still fails closed.
+            if bash scripts/resolve-upstream-20261206.sh; then
+              git commit --no-edit
+            else
+              git merge --abort
+              echo "::error::Upstream merge conflict; main was not changed."
+              exit 1
+            fi
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

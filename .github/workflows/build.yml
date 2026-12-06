@@ -47,6 +47,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake libfontconfig1-dev qemu-user
       - run: npm ci
+      - run: node scripts/test-build-alias.cjs
       - run: npm run build
       - run: npm run test:native
       - run: node scripts/test-native.cjs dist/teamBuilder/lib

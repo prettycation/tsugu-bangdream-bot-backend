@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { resolveDistAlias } = require('./resolve-dist-alias.cjs');
 const root = path.resolve(__dirname, '..');
 const src = path.join(root, 'src');
 const dist = path.join(root, 'dist');
@@ -25,9 +26,7 @@ walk(src, file => {
 walk(dist, file => {
     if (!/\.[cm]?js$/.test(file)) return;
     let content = fs.readFileSync(file, 'utf8').replace(/(\brequire\(\s*['"])@\/([^'"]+)(['"]\s*\))/g, (_, prefix, name, suffix) => {
-        let rel = path.relative(path.dirname(file), path.join(dist, name)).split(path.sep).join('/');
-        if (!rel.startsWith('.')) rel = './' + rel;
-        return prefix + rel + suffix;
+        return prefix + resolveDistAlias(dist, file, name) + suffix;
     });
     content = content.replace(/^require\(['"](?:ts-node|tsconfig-paths)\/register['"]\);\s*$/gm, '');
     fs.writeFileSync(file, content);
