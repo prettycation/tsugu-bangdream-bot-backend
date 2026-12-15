@@ -1,0 +1,91 @@
+name: Cross-platform build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        description: Test the rebased upstream candidate bundle
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - if: inputs.candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/candidate
+      - if: inputs.candidate
+        shell: bash
+        run: |
+          git fetch "$RUNNER_TEMP/candidate/merge.bundle" refs/heads/sync-candidate
+          git checkout --detach FETCH_HEAD
+          git submodule sync --recursive
+          git submodule update --init --recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            team-server -> team-server/target
+            bangdream-optimize-portTsugu -> bangdream-optimize-portTsugu/target
+      - run: npm ci
+      - run: npm run team:prepare
+      - run: npm run build
+      - run: npm test
+      - run: cargo build --locked --release --manifest-path team-server/Cargo.toml
+
+  docker:
+    needs: native
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - if: inputs.candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: upstream-candidate
+          path: ${{ runner.temp }}/candidate
+      - if: inputs.candidate
+        shell: bash
+        run: |
+          git fetch "$RUNNER_TEMP/candidate/merge.bundle" refs/heads/sync-candidate
+          git checkout --detach FETCH_HEAD
+          git submodule sync --recursive
+          git submodule update --init --recursive
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm run team:prepare
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Backend image
+        run: docker buildx build --platform linux/amd64 --target backend --load -t tsugu-backend:ci .
+      - name: Build Rust Team Server image
+        run: docker buildx build --platform linux/amd64 --target team-server --load -t tsugu-team-server:ci .
+      - name: Full container smoke test
+        run: bash scripts/smoke-docker.sh tsugu-backend:ci tsugu-team-server:ci
