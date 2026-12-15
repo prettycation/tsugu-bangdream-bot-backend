@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1
+
+# The source stage contains the pinned submodules. Prepare the kernel patch
+# idempotently so both the Node and Rust images use the same kernel revision.
+FROM node:22-bookworm-slim AS source
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+COPY . .
+RUN git init -q bangdream-optimize-portTsugu \
+    && git -C bangdream-optimize-portTsugu add crates/core/src/medley/seed.rs \
+    && npm run team:prepare \
+    && rm -rf bangdream-optimize-portTsugu/.git
+
+FROM node:22-bookworm-slim AS backend-build
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential cmake python3 pkg-config libfontconfig1-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=source /app/ ./
+RUN npm ci \
+    && npm run build \
+    && npm prune --omit=dev
+
+FROM node:22-bookworm-slim AS backend
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates fontconfig libfontconfig1 libfreetype6 \
+       libstdc++6 libgcc-s1 fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production \
+    BACKEND_PORT=3000 \
+    LOCAL_DB=true \
+    UV_THREADPOOL_SIZE=4
+COPY --from=backend-build --chown=node:node /app/node_modules ./node_modules
+COPY --from=backend-build --chown=node:node /app/dist ./dist
+COPY --from=backend-build --chown=node:node /app/package.json ./package.json
+COPY --from=source --chown=node:node /app/assets ./assets
+COPY --from=source --chown=node:node /app/config ./config
+COPY --from=source --chown=node:node /app/MYCX_1000 ./MYCX_1000
+COPY --from=source --chown=node:node /app/947.jpeg /app/all.6.json ./
+RUN mkdir -p cache data/event-settlements logs \
+    && chown -R node:node /app/cache /app/data /app/logs
+USER node
+EXPOSE 3000 3001
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=3 \
+    CMD node -e "const net=require('node:net');const s=net.connect({host:'127.0.0.1',port:Number(process.env.BACKEND_PORT||3000)});s.once('connect',()=>{s.end();process.exit(0)});s.once('error',()=>process.exit(1));s.setTimeout(4000,()=>process.exit(1))"
+CMD ["node", "-r", "dotenv/config", "dist/boot.js"]
+
+FROM rust:1-bookworm AS team-server-build
+WORKDIR /app
+COPY --from=source /app/bangdream-optimize-portTsugu ./bangdream-optimize-portTsugu
+COPY --from=source /app/team-server ./team-server
+RUN cargo build --locked --release --manifest-path team-server/Cargo.toml
+
+FROM debian:bookworm-slim AS team-server
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --no-create-home app
+COPY --from=team-server-build --chown=app:app \
+    /app/team-server/target/release/tsugu-team-server \
+    /usr/local/bin/tsugu-team-server
+ENV TEAM_SERVER_BIND=0.0.0.0:3100 \
+    TEAM_SERVER_CONCURRENCY=1
+USER app
+EXPOSE 3100
+HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:3100/health >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/tsugu-team-server"]

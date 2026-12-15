@@ -1,0 +1,66 @@
+services:
+  team-server:
+    image: ${TEAM_SERVER_IMAGE:-ghcr.io/prettycation/tsugu-bangdream-bot-backend:team-server-latest}
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: team-server
+    environment:
+      TEAM_SERVER_BIND: "0.0.0.0:3100"
+      TEAM_SERVER_CONCURRENCY: ${TEAM_SERVER_CONCURRENCY:-1}
+      TEAM_SERVER_TOKEN: ${TEAM_SERVER_TOKEN:?Set TEAM_SERVER_TOKEN in .env}
+    expose:
+      - "3100"
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3100/health"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest}
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: backend
+    env_file:
+      - .env
+    environment:
+      BACKEND_PORT: "3000"
+      LOCAL_DB: "true"
+      TEAM_SERVER_URL: "http://team-server:3100"
+      TEAM_SERVER_TOKEN: ${TEAM_SERVER_TOKEN:?Set TEAM_SERVER_TOKEN in .env}
+      TSUGU_LEGACY_PORT: "3001"
+      TSUGU_LEGACY_HOST: "0.0.0.0"
+      UV_THREADPOOL_SIZE: "4"
+    depends_on:
+      team-server:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_HOST_BIND:-127.0.0.1}:${BACKEND_HOST_PORT:-3000}:3000"
+      - "${LEGACY_HOST_BIND:-127.0.0.1}:${LEGACY_HOST_PORT:-3001}:3001"
+    expose:
+      - "3000"
+      - "3001"
+    volumes:
+      - cache:/app/cache
+      - event-settlements:/app/data/event-settlements
+      - logs:/app/logs
+    restart: unless-stopped
+    init: true
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"const net=require('node:net');const s=net.connect({host:'127.0.0.1',port:3000});s.once('connect',()=>{s.end();process.exit(0)});s.once('error',()=>process.exit(1));s.setTimeout(4000,()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+
+volumes:
+  cache:
+  event-settlements:
+  logs:
