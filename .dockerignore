@@ -21,3 +21,7 @@ src/teamBuilder/lib
 **/*.so
 **/*.node
 **/__pycache__
+predict/data
+predict/outputs
+predict/.venv
+predict/**/*.part
