@@ -21,6 +21,27 @@ services:
       start_period: 30s
       retries: 3
 
+  predict:
+    image: ${PREDICT_IMAGE:-ghcr.io/prettycation/tsugu-bangdream-bot-backend:predict-latest}
+    platform: linux/amd64
+    build:
+      context: .
+      target: predict
+    init: true
+    restart: unless-stopped
+    expose:
+      - "8080"
+    volumes:
+      - predict-data:/app/predict/data
+      - predict-outputs:/app/predict/outputs
+      - cache:/app/cache:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/api/health', timeout=4).close()"]
+      interval: 30s
+      timeout: 6s
+      start_period: 30m
+      retries: 3
+
   backend:
     image: ${BACKEND_IMAGE:-ghcr.io/prettycation/tsugu-bangdream-bot-backend:latest}
     platform: linux/amd64
@@ -31,6 +52,7 @@ services:
     env_file:
       - .env
     environment:
+      TSUGU_PREDICT_URL: "http://predict:8080"
       BACKEND_PORT: "3000"
       LOCAL_DB: "true"
       TEAM_SERVER_URL: "http://team-server:3100"
@@ -61,6 +83,8 @@ services:
       retries: 3
 
 volumes:
+  predict-data:
+  predict-outputs:
   cache:
   event-settlements:
   logs:

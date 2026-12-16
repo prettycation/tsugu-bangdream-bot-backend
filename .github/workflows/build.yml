@@ -87,5 +87,7 @@ jobs:
         run: docker buildx build --platform linux/amd64 --target backend --load -t tsugu-backend:ci .
       - name: Build Rust Team Server image
         run: docker buildx build --platform linux/amd64 --target team-server --load -t tsugu-team-server:ci .
+      - name: Build prediction image
+        run: docker buildx build --platform linux/amd64 --target predict --load -t tsugu-predict:ci .
       - name: Full container smoke test
-        run: bash scripts/smoke-docker.sh tsugu-backend:ci tsugu-team-server:ci
+        run: bash scripts/smoke-docker.sh tsugu-backend:ci tsugu-team-server:ci tsugu-predict:ci

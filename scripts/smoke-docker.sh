@@ -3,7 +3,9 @@ set -euo pipefail
 
 backend_image="${1:?usage: smoke-docker.sh BACKEND_IMAGE TEAM_SERVER_IMAGE}"
 team_image="${2:?usage: smoke-docker.sh BACKEND_IMAGE TEAM_SERVER_IMAGE}"
-suffix="$$"
+predict_image="${3:?missing predict image}"
+suffix="$"
+predict="tsugu-predict-${suffix}"
 network="tsugu-smoke-${suffix}"
 mongo="tsugu-mongo-${suffix}"
 team="tsugu-team-server-${suffix}"
@@ -16,15 +18,18 @@ cleanup() {
     if [ "$status" -ne 0 ]; then
         docker logs --tail=200 "$backend" 2>&1 || true
         docker logs --tail=200 "$team" 2>&1 || true
+        docker logs --tail=80 "$predict" 2>&1 || true
         docker logs --tail=80 "$mongo" 2>&1 || true
     fi
-    docker rm -fv "$backend" "$team" "$mongo" >/dev/null 2>&1 || true
+    docker rm -fv "$predict" "$backend" "$team" "$mongo" >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     exit "$status"
 }
 trap cleanup EXIT
 
 docker network create "$network" >/dev/null
+docker run -d --name "$predict" --network "$network" --network-alias predict \
+    "$predict_image" python server.py --offline >/dev/null
 docker run -d --name "$mongo" --network "$network" --network-alias mongo mongo:7 >/dev/null
 
 mongo_ready=false
@@ -69,6 +74,7 @@ docker run -d --name "$backend" --network "$network" --network-alias backend \
     -e LOCAL_DB=true \
     -e "MONGODB_URI=mongodb://$mongo:27017" \
     -e MONGODB_DATABASE_NAME=tsugu-smoke \
+    -e TSUGU_PREDICT_URL=http://predict:8080 \
     -e "TEAM_SERVER_URL=http://team-server:3100" \
     -e "TEAM_SERVER_TOKEN=$team_token" \
     -e ARTICLE=true \
@@ -109,6 +115,9 @@ docker exec "$backend" node -e '
     if (!user || user.status !== "success" || user.data.userId !== "docker-smoke") {
         throw new Error("MongoDB-backed user route failed: " + JSON.stringify(user));
     }
+    const forecast = await fetch(process.env.TSUGU_PREDICT_URL + "/api/health", { signal: AbortSignal.timeout(5000) });
+    const state = await forecast.json();
+    if (!forecast.ok || !state.result || state.server !== 3 || !state.offline) throw new Error("Forecast API check failed");
     const rust = await fetch("http://team-server:3100/health", { signal: AbortSignal.timeout(5000) });
     const health = await rust.json();
     if (!rust.ok || health.status !== "ok") throw new Error("Backend cannot reach Rust Team Server");
