@@ -4,7 +4,7 @@ set -euo pipefail
 backend_image="${1:?usage: smoke-docker.sh BACKEND_IMAGE TEAM_SERVER_IMAGE}"
 team_image="${2:?usage: smoke-docker.sh BACKEND_IMAGE TEAM_SERVER_IMAGE}"
 predict_image="${3:?missing predict image}"
-suffix="$"
+suffix="$$"
 predict="tsugu-predict-${suffix}"
 network="tsugu-smoke-${suffix}"
 mongo="tsugu-mongo-${suffix}"
