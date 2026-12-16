@@ -1,5 +1,18 @@
 # syntax=docker/dockerfile:1
 
+FROM python:3.11-slim-bookworm AS predict
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PREDICT_PORT=8080 \
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+WORKDIR /app/predict
+COPY predict/requirements.txt ./
+RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
+COPY predict/ ./
+COPY scripts/start-predict.sh /usr/local/bin/start-predict
+RUN mkdir -p data outputs && chown -R 1000:1000 /app/predict
+USER 1000:1000
+EXPOSE 8080
+CMD ["sh", "/usr/local/bin/start-predict"]
+
 # The source stage contains the pinned submodules. Prepare the kernel patch
 # idempotently so both the Node and Rust images use the same kernel revision.
 FROM node:22-bookworm-slim AS source

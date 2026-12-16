@@ -1,6 +1,6 @@
 # Tsugu Docker 部署
 
-本部署使用两个容器：Node.js Backend 负责 Bestdori 数据、MongoDB、HTTP API 和绘图；Rust Team Server 负责组队计算。两个容器通过 Compose 私有网络通信，Rust 的 3100 端口不发布到宿主机。
+Node.js Backend、Rust Team Server 和 Python 国服档线预测服务通过 Compose 内部网络通信。组队和预测端口默认不映射到宿主机。
 
 ## 前置条件
 
@@ -45,7 +45,16 @@
 
 查看日志：
 
-    docker compose logs -f backend team-server
+    docker compose logs -f backend team-server predict
+
+## 国服档线预测
+
+Compose 将后端的 TSUGU_PREDICT_URL 设为 http://predict:8080，覆盖 .env 里的本机地址。首次启动没有模型时，predict 按上游流程下载历史数据、补充资料并训练。请预留 CPU、内存和网络流量。初始化失败后每 5 分钟重试。后端无需等待训练完成，预测不可用时仍可查询实测。
+
+    docker compose logs -f predict
+    docker compose exec backend node -e "fetch(process.env.TSUGU_PREDICT_URL+'/api/health').then(r=>r.json()).then(console.log)"
+
+健康检查只确认 HTTP 可访问。活动开始满 24 小时且有有效快照时才可能出现 ready。服务按北京时间整点和半点更新。仅运行一个实例。predict-data 和 predict-outputs 卷保存采集数据、模型及快照，后端缓存只读挂载。只使用可信来源的模型。详见 [上游说明](predict/SERVER.md)。
 
 ## 网络与端口
 
@@ -70,6 +79,7 @@ Compose 使用命名卷保存 cache、event-settlements 和 logs。MongoDB 数�
 
 - latest：Node.js Backend
 - team-server-latest：Rust Team Server
+- predict-latest 和 predict-SHA 对应国服预测服务
 - SHA 标签：对应提交的 Backend 镜像
 - team-server-SHA 标签：对应提交的 Rust 镜像
 
