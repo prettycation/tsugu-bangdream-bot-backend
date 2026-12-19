@@ -12,7 +12,6 @@ logs
 PerfLog
 tmp-time-preview
 FrontEnd
-MYCX_1000/tests
 **/target
 **/build
 src/teamBuilder/build-calc

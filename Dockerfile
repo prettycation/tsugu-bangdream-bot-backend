@@ -53,7 +53,6 @@ COPY --from=backend-build --chown=node:node /app/dist ./dist
 COPY --from=backend-build --chown=node:node /app/package.json ./package.json
 COPY --from=source --chown=node:node /app/assets ./assets
 COPY --from=source --chown=node:node /app/config ./config
-COPY --from=source --chown=node:node /app/MYCX_1000 ./MYCX_1000
 COPY --from=source --chown=node:node /app/947.jpeg /app/all.6.json ./
 RUN mkdir -p cache data/event-settlements logs \
     && chown -R node:node /app/cache /app/data /app/logs
