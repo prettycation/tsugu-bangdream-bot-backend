@@ -501,8 +501,8 @@ export function classifyCutoffIntensity(
 /**
  * Compute single-tier longitudinal rhythm metrics:
  * - `peak1hSpeed` / `peak1hDeltaEp` / `peak1hTime`: highest 1-hour burst over [45m, 90m] windows
- * - `speedAll`: full-span mean speed (pt/h)
- * - `activeRate`: percentage (0..100) of adjacent sampling intervals with positive score change
+ * - `speedAll`: active-segment mean speed (pt/h), excluding unchanged 5-minute windows
+ * - `activeRate`: percentage (0..100) of observed 5-minute windows with positive score progression
  * - `speed1h`, `speed24h`, `refSpeed`, `intensityRatio`: current vs 24h/overall baseline speed
  */
 export function computeCutoffRhythmMetrics(
@@ -549,7 +549,7 @@ export function computeCutoffRhythmMetrics(
 
     const spanMs = Math.max(0, last.time - first.time);
     const totalHours = spanMs / 3_600_000;
-    const speedAll = totalHours > 0.01 ? Math.max(0, Math.round((last.ep - first.ep) / totalHours)) : null;
+    const rawSpanSpeed = totalHours > 0.01 ? Math.max(0, Math.round((last.ep - first.ep) / totalHours)) : null;
 
     let speed1h: number | null = null;
     {
@@ -580,17 +580,73 @@ export function computeCutoffRhythmMetrics(
             }
         }
         if (speed24h == null) {
-            speed24h = speedAll;
+            speed24h = rawSpanSpeed;
         }
     }
 
-    let riseCount = 0;
-    for (let i = 1; i < asc.length; i++) {
-        if (asc[i].ep > asc[i - 1].ep) {
-            riseCount++;
+    // 5-minute window active rate & active-segment mean speed (tail-aligned so the latest window is always a full 5m window,
+    // excluding flat 5-minute plateaus from speedAll while keeping the ~2.5m per-song in-game cycle intact).
+    const ACTIVE_WINDOW_MS = 5 * 60_000;
+    const MAX_ACTIVE_SEG_GAP_MS = 12 * 3_600_000;
+    const windowMap = new Map<number, { idx: number; firstEp: number; maxEp: number; firstTime: number; lastTime: number }>();
+    for (let i = 0; i < asc.length; i++) {
+        const p = asc[i];
+        const bucket = Math.ceil((p.time - last.time) / ACTIVE_WINDOW_MS);
+        const entry = windowMap.get(bucket);
+        if (!entry) {
+            windowMap.set(bucket, { idx: bucket, firstEp: p.ep, maxEp: p.ep, firstTime: p.time, lastTime: p.time });
+        } else {
+            if (p.ep > entry.maxEp) entry.maxEp = p.ep;
+            if (p.time < entry.firstTime) entry.firstTime = p.time;
+            if (p.time > entry.lastTime) entry.lastTime = p.time;
         }
     }
-    const activeRate = (riseCount / (asc.length - 1)) * 100;
+
+    let activeRate: number;
+    let activeGainEp = 0;
+    let activeSpanMs = 0;
+
+    if (windowMap.size >= 2) {
+        const orderedWins = [...windowMap.values()].sort((a, b) => a.idx - b.idx);
+        const w0 = orderedWins[0];
+        if (w0.maxEp > w0.firstEp && w0.lastTime > w0.firstTime) {
+            activeGainEp += w0.maxEp - w0.firstEp;
+            activeSpanMs += w0.lastTime - w0.firstTime;
+        }
+        let activeWindows = 0;
+        let runningMaxEp = w0.maxEp;
+        for (let i = 1; i < orderedWins.length; i++) {
+            const cur = orderedWins[i];
+            const prev = orderedWins[i - 1];
+            const segDt = cur.lastTime - prev.lastTime;
+            const gain = cur.maxEp - runningMaxEp;
+            if (gain > 0) {
+                activeWindows++;
+                runningMaxEp = cur.maxEp;
+                if (segDt > 0 && segDt <= MAX_ACTIVE_SEG_GAP_MS) {
+                    activeGainEp += gain;
+                    activeSpanMs += segDt;
+                }
+            }
+        }
+        activeRate = (activeWindows / (orderedWins.length - 1)) * 100;
+    } else {
+        let riseCount = 0;
+        for (let i = 1; i < asc.length; i++) {
+            if (asc[i].ep > asc[i - 1].ep) {
+                riseCount++;
+            }
+        }
+        activeRate = (riseCount / (asc.length - 1)) * 100;
+        if (last.ep > first.ep && spanMs > 0) {
+            activeGainEp = last.ep - first.ep;
+            activeSpanMs = spanMs;
+        }
+    }
+
+    const speedAll = totalHours > 0.01
+        ? (activeSpanMs > 0 ? Math.max(0, Math.round(activeGainEp / (activeSpanMs / 3_600_000))) : 0)
+        : null;
 
     let peak1hSpeed: number | null = null;
     let peak1hDeltaEp: number | null = null;

@@ -242,7 +242,7 @@ function drawCutoffRhythmTwinCards(cutoff: Cutoff): Canvas {
 
     setFontStyle(ctx, 21, 'old');
     ctx.fillStyle = GUIDE_THEME.muted;
-    const rateSub = m.activeRate != null ? `采样变动率 ${m.activeRate.toFixed(1)}%` : '暂无有效采样区间';
+    const rateSub = m.activeRate != null ? `5分钟活跃率 ${m.activeRate.toFixed(1)}%` : '暂无有效采样区间';
     ctx.fillText(rateSub, rx + 30, topY + 113);
     ctx.restore();
 
@@ -417,7 +417,7 @@ export async function drawCutoffDetail(eventId: number, tier: number, mainServer
             key: '当期顶配',
             text: Math.round(cutoffT10Record.get(cutoff.eventId)).toString()
         }))
-        if (mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']) Line2List.push(await drawList({
+        if (cutoff.server === Server.cn && mainAPI['events'][event.eventId.toString()]?.['totalPlayerDataCN']) Line2List.push(await drawList({
             key: '总参与人数',
             text:  `${mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']}`
         }))
@@ -649,7 +649,7 @@ export async function drawCutoffDetailWithCompare(eventId: number, tier: number,
             key: '最终分数线',
             text: cutoff.latestCutoff.ep.toString()
         }))
-        if (mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']) Line2List.push(await drawList({
+        if (cutoff.server === Server.cn && mainAPI['events'][event.eventId.toString()]?.['totalPlayerDataCN']) Line2List.push(await drawList({
             key: '国服探底',
             text:  `${mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']}`
         }))
@@ -709,7 +709,7 @@ export async function drawCutoffDetailWithCompare(eventId: number, tier: number,
         if (cutoffGroupResult[i].canPredict) {
             Line2List.push(drawList(predictionField(cutoffGroupResult[i])))
         }
-        if (mainAPI['events'][eventIdStr]['totalPlayerDataCN']) Line2List.push(await drawList({
+        if (cutoffGroupResult[i].server === Server.cn && mainAPI['events'][eventIdStr]?.['totalPlayerDataCN']) Line2List.push(await drawList({
             key: '国服探底',
             text:  `${mainAPI['events'][eventIdStr]['totalPlayerDataCN']}`
         }))

@@ -464,7 +464,7 @@ async function drawEventDetailInner(eventId: number, displayedServerList: Server
 
 
 
-    if(mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']){
+    if (displayedServerList.includes(Server.cn) && mainAPI['events'][event.eventId.toString()]?.['totalPlayerDataCN']) {
         var totalPlayerDataCN = await drawList({
             text:  mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']?'参与数 ' +mainAPI['events'][event.eventId.toString()]['totalPlayerDataCN']+'人':'暂无数据'
         })
