@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/sync-upstream.yml
+      - tests/cutoff-predicted-event.test.js
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:

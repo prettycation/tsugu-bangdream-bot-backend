@@ -196,12 +196,13 @@ test('getDefaultCutoffEvent transitions to predicted event at its predicted star
     assert.equal(getDefaultCutoffEventId(Server.cn, delayed332Start), 332);
 });
 
-test('Cutoff and CutoffEventTop resolve predicted window and compute predictions for active unscheduled event', async () => {
+test('Cutoff and CutoffEventTop resolve predicted window and compute predictions for active unscheduled event', async (t) => {
     config.enablePredictedEventActivation = true;
     const window332 = getResolvedEventTimeWindow(332, Server.cn);
     assert.ok(window332);
     const now = window332.startAt + 30 * HOUR;
-    Date.now = () => now;
+    // Freeze both Date.now() and new Date() during manual cutoff initialization.
+    t.mock.timers.enable({ apis: ['Date'], now });
 
     const cutoff = new Cutoff(332, Server.cn, 1000);
     assert.equal(cutoff.isExist, true);
