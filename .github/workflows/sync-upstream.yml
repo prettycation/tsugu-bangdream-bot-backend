@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - Dockerfile
       - .github/workflows/sync-upstream.yml
       - tests/cutoff-predicted-event.test.js
   schedule:

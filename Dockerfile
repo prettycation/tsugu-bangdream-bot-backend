@@ -21,10 +21,23 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
-RUN git init -q bangdream-optimize-portTsugu \
+RUN mkdir -p tsugu-wasm-plugin \
+    && git init -q bangdream-optimize-portTsugu \
     && git -C bangdream-optimize-portTsugu add crates/core/src/medley/seed.rs \
     && npm run team:prepare \
     && rm -rf bangdream-optimize-portTsugu/.git
+
+# Older revisions have no WASM plugin. Build it from source when present.
+FROM rust:1-bookworm AS wasm-build
+WORKDIR /plugin
+COPY --from=source /app/tsugu-wasm-plugin/ ./
+RUN mkdir -p /runtime/dist && if [ -f Cargo.toml ]; then \
+      rustup target add wasm32-unknown-unknown && \
+      RUSTFLAGS="-C target-feature=+simd128,+bulk-memory" \
+        cargo build --locked --release --target wasm32-unknown-unknown && \
+      cp package.json index.js /runtime/ && \
+      cp target/wasm32-unknown-unknown/release/tsugu_wasm_plugin.wasm /runtime/dist/; \
+    fi
 
 FROM node:22-bookworm-slim AS backend-build
 WORKDIR /app
@@ -48,6 +61,10 @@ ENV NODE_ENV=production \
     BACKEND_PORT=3000 \
     LOCAL_DB=true \
     UV_THREADPOOL_SIZE=4
+COPY --from=wasm-build --chown=node:node /runtime/ ./tsugu-wasm-plugin/
+RUN if [ -f tsugu-wasm-plugin/index.js ]; then \
+      node -e "if (!require('./tsugu-wasm-plugin').isWasmAvailable()) throw Error('WASM initialization failed')"; \
+    fi
 COPY --from=backend-build --chown=node:node /app/node_modules ./node_modules
 COPY --from=backend-build --chown=node:node /app/dist ./dist
 COPY --from=backend-build --chown=node:node /app/package.json ./package.json
